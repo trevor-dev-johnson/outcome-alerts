@@ -29,7 +29,10 @@ const snapshot = {
 const mover = {
   marketId: "42",
   marketName: "Will the test market resolve YES?",
+  searchTerms: ["NBA", "basketball"],
+  description: "competition:USA National Basketball Association (NBA)",
   category: "Sports" as const,
+  venue: "out",
   closesAt: "2026-11-01T00:00:00.000Z",
   currentProbability: 0.62,
   historicalProbability: 0.51,
@@ -124,6 +127,109 @@ describe("Movers public navigation", () => {
     expect(html).not.toContain('/login?next=');
   });
 
+  it("filters ranked Movers using the shared authoritative market search", async () => {
+    mocks.getViewer.mockResolvedValue(null);
+    const nflMover = {
+      ...mover,
+      marketId: "43",
+      marketName: "Will the Buffalo Bills beat the Houston Texans?",
+      searchTerms: ["USA National Football League (NFL)", "football"],
+      venue: "skew",
+      deltaPoints: 7,
+    };
+    const netflixMover = {
+      ...mover,
+      marketId: "44",
+      marketName: "Will xyz:NFLX be above $78?",
+      searchTerms: [],
+      category: "Business" as const,
+      deltaPoints: 4,
+    };
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot,
+      movers: [mover, nflMover, netflixMover],
+      insufficientHistoryCount: 0,
+    });
+
+    const page = await MoversPage({
+      searchParams: Promise.resolve({ window: "5m", q: "NFL" }),
+    });
+    const html = renderToStaticMarkup(page);
+
+    expect(html).toContain("1 matching market");
+    expect(html).toContain("Buffalo Bills");
+    expect(html).toContain("#2");
+    expect(html).not.toContain("NFLX");
+    expect(html).not.toContain("test market");
+    expect(html).toContain("window=1h&amp;q=NFL");
+  });
+
+  it("combines authoritative search, category, and exact venue filters without renumbering", async () => {
+    mocks.getViewer.mockResolvedValue(null);
+    const nflMover = {
+      ...mover,
+      marketId: "43",
+      marketName: "Will the Buffalo Bills beat the Houston Texans?",
+      searchTerms: ["USA National Football League (NFL)", "football"],
+      venue: "skew",
+      deltaPoints: 7,
+    };
+    const cryptoMover = {
+      ...mover,
+      marketId: "44",
+      marketName: "Will BTC be above $100,000?",
+      searchTerms: ["BTC"],
+      category: "Crypto" as const,
+      venue: "out",
+      deltaPoints: 4,
+    };
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot,
+      movers: [mover, nflMover, cryptoMover],
+      insufficientHistoryCount: 0,
+    });
+
+    const page = await MoversPage({
+      searchParams: Promise.resolve({
+        window: "5m",
+        q: "NFL",
+        category: "Sports",
+        venue: "skew",
+      }),
+    });
+    const html = renderToStaticMarkup(page);
+
+    expect(html).toContain("1 matching market");
+    expect(html).toContain("Buffalo Bills");
+    expect(html).toContain("#2");
+    expect(html).not.toContain("test market");
+    expect(html).not.toContain("BTC");
+    expect(html).toContain("window=1h&amp;q=NFL&amp;category=Sports&amp;venue=skew");
+    expect(html).toContain('aria-pressed="true">Sports');
+    expect(html).toContain('<option value="skew" selected="">Skew (skew)</option>');
+  });
+
+  it("shows a clearable no-results state without changing freshness or alert rules", async () => {
+    mocks.getViewer.mockResolvedValue(null);
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot,
+      state: "last-known",
+      movers: [mover],
+      insufficientHistoryCount: 0,
+    });
+
+    const page = await MoversPage({
+      searchParams: Promise.resolve({ window: "5m", q: "SP500" }),
+    });
+    const html = renderToStaticMarkup(page);
+
+    expect(html).toContain("0 matching markets");
+    expect(html).toContain("No Movers match the selected filters");
+    expect(html).toContain("Reset filters");
+    expect(html).toContain("Last known results");
+    expect(html).not.toContain("Set alert");
+  });
+
   it("does not offer alert actions when the Movers snapshot is stale", async () => {
     mocks.getViewer.mockResolvedValue(null);
     mocks.getMoversSnapshot.mockResolvedValue({
@@ -138,6 +244,25 @@ describe("Movers public navigation", () => {
     expect(html).toContain("Movers unavailable");
     expect(html).not.toContain("Set alert");
     expect(html).not.toContain("alert-configuration");
+  });
+
+  it("keeps selected category and venue visible when a refresh has no rows", async () => {
+    mocks.getViewer.mockResolvedValue(null);
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot,
+      state: "unavailable",
+      movers: [],
+    });
+
+    const page = await MoversPage({
+      searchParams: Promise.resolve({ window: "5m", category: "Sports", venue: "out" }),
+    });
+    const html = renderToStaticMarkup(page);
+
+    expect(html).toContain('aria-pressed="true">Sports');
+    expect(html).toContain('<option value="out" selected="">Outcome (out)</option>');
+    expect(html).toContain("window=1h&amp;category=Sports&amp;venue=out");
+    expect(html).toContain("Movers unavailable");
   });
 
   it("does not offer alert actions while a cached snapshot is updating", async () => {

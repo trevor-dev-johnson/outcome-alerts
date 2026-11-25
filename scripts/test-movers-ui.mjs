@@ -31,6 +31,8 @@ const fileForRequest = (url) => {
   const state = url.searchParams.get("state") || "live";
   const windowName = url.searchParams.get("window") || "1h";
   const auth = url.searchParams.get("auth") === "1" ? "authenticated" : "anonymous";
+  if (url.searchParams.has("category") || url.searchParams.has("venue")) return "filters-1h-anonymous.html";
+  if (url.searchParams.has("q")) return "search-1h-anonymous.html";
   return state === "live" ? `live-${windowName}-${auth}.html` : `${state}-1h-anonymous.html`;
 };
 
@@ -103,6 +105,16 @@ try {
   assert.equal(await page.getByRole("link", { name: /^Set alert for/ }).first().getAttribute("href"), "/login?next=%2Fmarkets%2F34367%23alert-configuration");
   await page.goto(`${origin}/movers?window=1h&state=live&auth=1`, { waitUntil: "networkidle" });
   assert.equal(await page.getByRole("link", { name: /^Set alert for/ }).first().getAttribute("href"), "/markets/34367#alert-configuration");
+  await page.goto(`${origin}/movers?window=1h&state=live&q=NBA`, { waitUntil: "networkidle" });
+  assert.equal(await page.getByText("1 matching market", { exact: true }).count(), 1);
+  assert.equal(await page.getByRole("heading", { name: /Los Angeles Lakers/ }).count(), 1);
+  await page.screenshot({ path: path.join(screenshots, "movers-search-390.png"), fullPage: true });
+  await page.goto(`${origin}/movers?window=1h&state=live&q=NBA&category=Sports&venue=out`, { waitUntil: "networkidle" });
+  assert.equal(await page.getByText("1 matching market", { exact: true }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Sports" }).getAttribute("aria-pressed"), "true");
+  assert.equal(await page.getByLabel("Venue").inputValue(), "out");
+  assert.ok((await page.getByRole("link", { name: "24h" }).getAttribute("href"))?.includes("category=Sports&venue=out"));
+  await page.screenshot({ path: path.join(screenshots, "movers-filters-390.png"), fullPage: true });
   await context.close();
   await writeFile(path.join(screenshots, "results.json"), JSON.stringify(results, null, 2));
   console.log(JSON.stringify({ result: "PASS", origin, screenshots, results }, null, 2));

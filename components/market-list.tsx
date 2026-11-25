@@ -2,15 +2,23 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Search } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
+import { MarketFilterControls, type MarketSort } from "@/components/market-filter-controls";
+import { MarketSearchField } from "@/components/market-search-field";
 import { formatProbability } from "@/lib/format";
+import {
+  availableMarketCategories,
+  availableMarketVenues,
+  DEFAULT_MARKET_FILTER_OPTIONS,
+  filterMarketDiscovery,
+  formatVenueLabel,
+  MISSING_VENUE_FILTER,
+  PROTOCOL_NATIVE_VENUE_FILTER,
+} from "@/lib/market-discovery";
 import type { Market, MarketCategory, MarketSource } from "@/lib/types";
 
 const MARKET_FRESHNESS_WINDOW_MS = 60_000;
-const CATEGORY_ORDER: MarketCategory[] = ["Sports", "Crypto", "Economics", "Business", "Other"];
-export const MISSING_VENUE_FILTER = "__missing__";
-export const PROTOCOL_NATIVE_VENUE_FILTER = "__protocol_native__";
-export type MarketSort = "default" | "yes-high" | "yes-low";
+export { formatVenueLabel, MISSING_VENUE_FILTER, PROTOCOL_NATIVE_VENUE_FILTER };
 
 export interface MarketDiscoveryOptions {
   query: string;
@@ -20,51 +28,19 @@ export interface MarketDiscoveryOptions {
 }
 
 export const DEFAULT_MARKET_DISCOVERY_OPTIONS: MarketDiscoveryOptions = {
-  query: "",
-  category: "all",
-  venue: "all",
+  ...DEFAULT_MARKET_FILTER_OPTIONS,
   sort: "default",
 };
 
-const VERIFIED_VENUE_LABELS: Record<string, string> = {
-  fox: "FOX (fox)",
-  out: "Outcome (out)",
-  skew: "Skew (skew)",
-  txyz: "trade[XYZ] (txyz)",
-};
-
-export function formatVenueLabel(venue: string) {
-  return VERIFIED_VENUE_LABELS[venue] ?? venue;
-}
-
-function matchesSearchTerm(market: Market, query: string) {
-  return (market.searchTerms ?? []).some((term) => {
-    const normalizedTerm = term.toLowerCase();
-    return normalizedTerm === query || normalizedTerm.split(/[^a-z0-9]+/).includes(query);
-  });
-}
-
 export function filterMarkets(markets: Market[], query: string) {
-  const normalizedQuery = query.trim().toLowerCase();
-  if (!normalizedQuery) return markets;
-  const metadataMatches = markets.filter((market) => matchesSearchTerm(market, normalizedQuery));
-  if (metadataMatches.length) return metadataMatches;
-  return markets.filter((market) => market.name.toLowerCase().includes(normalizedQuery));
+  return filterMarketDiscovery(markets, {
+    ...DEFAULT_MARKET_FILTER_OPTIONS,
+    query,
+  }, (market) => market);
 }
 
 export function filterAndSortMarkets(markets: Market[], options: MarketDiscoveryOptions) {
-  const scoped = markets.filter((market) => {
-    const categoryMatches = options.category === "all" || market.category === options.category;
-    const venueMatches = options.venue === "all" || (
-      options.venue === PROTOCOL_NATIVE_VENUE_FILTER
-        ? market.protocolNative === true
-        : options.venue === MISSING_VENUE_FILTER
-          ? !market.venue && market.protocolNative !== true
-          : market.venue === options.venue
-    );
-    return categoryMatches && venueMatches;
-  });
-  const filtered = filterMarkets(scoped, options.query);
+  const filtered = filterMarketDiscovery(markets, options, (market) => market);
   if (options.sort === "default") return filtered;
 
   const direction = options.sort === "yes-high" ? -1 : 1;
@@ -115,13 +91,8 @@ export function MarketList({
     const id = window.setInterval(refresh, 8_000);
     return () => window.clearInterval(id);
   }, []);
-  const categories = useMemo(() => {
-    const available = new Set(markets.map((market) => market.category).filter(Boolean));
-    return CATEGORY_ORDER.filter((option) => available.has(option));
-  }, [markets]);
-  const venues = useMemo(() => [...new Set(
-    markets.map((market) => market.venue).filter((value): value is string => Boolean(value)),
-  )].sort(), [markets]);
+  const categories = useMemo(() => availableMarketCategories(markets, (market) => market), [markets]);
+  const venues = useMemo(() => availableMarketVenues(markets, (market) => market), [markets]);
   const hasProtocolNativeMarkets = useMemo(() => markets.some((market) => market.protocolNative === true), [markets]);
   const hasUnknownVenueMarkets = useMemo(() => markets.some(
     (market) => !market.venue && market.protocolNative !== true,
@@ -142,17 +113,20 @@ export function MarketList({
 
   return <>
     <section className="market-discovery" aria-label="Market discovery filters">
-      <div className="searchbar"><Search size={16} aria-hidden="true" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search markets…" aria-label="Search markets" /></div>
-      <div className="market-filter-row">
-        <div className="market-category-filters" role="group" aria-label="Filter by category">
-          <button type="button" className="market-filter-chip" aria-pressed={category === "all"} onClick={() => setCategory("all")}>All</button>
-          {categories.map((option) => <button key={option} type="button" className="market-filter-chip" aria-pressed={category === option} onClick={() => setCategory(option)}>{option}</button>)}
-        </div>
-        <div className="market-select-filters">
-          <label className="market-filter-select" htmlFor="market-venue"><span>Venue</span><select id="market-venue" value={venue} onChange={(event) => setVenue(event.target.value)}><option value="all">All venues</option>{venues.map((option) => <option value={option} key={option}>{formatVenueLabel(option)}</option>)}{hasProtocolNativeMarkets && <option value={PROTOCOL_NATIVE_VENUE_FILTER}>Protocol-native</option>}{hasUnknownVenueMarkets && <option value={MISSING_VENUE_FILTER}>Unknown venue</option>}</select></label>
-          <label className="market-filter-select" htmlFor="market-sort"><span>Sort</span><select id="market-sort" value={sort} onChange={(event) => setSort(event.target.value as MarketSort)}><option value="default">Market order</option><option value="yes-high">YES: high to low</option><option value="yes-low">YES: low to high</option></select></label>
-        </div>
-      </div>
+      <MarketSearchField value={query} onChange={setQuery} />
+      <MarketFilterControls
+        idPrefix="market"
+        categories={categories}
+        venues={venues}
+        category={category}
+        venue={venue}
+        onCategoryChange={setCategory}
+        onVenueChange={setVenue}
+        hasProtocolNativeMarkets={hasProtocolNativeMarkets}
+        hasUnknownVenueMarkets={hasUnknownVenueMarkets}
+        sort={sort}
+        onSortChange={setSort}
+      />
       <div className="market-filter-summary"><span role="status" aria-live="polite">{visible.length} matching {visible.length === 1 ? "market" : "markets"}</span>{filtersActive && <button type="button" className="market-filter-reset" onClick={resetFilters}>Reset filters</button>}</div>
     </section>
     {source === "preview" && <div className="notice">Preview data is shown while live Hyperliquid outcome metadata is unavailable.</div>}

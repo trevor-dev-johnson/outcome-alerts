@@ -28,15 +28,20 @@ import MoversPage from "@/app/movers/page";
 import MoversLoading from "@/app/movers/loading";
 
 const movers = [
-  { marketId: "34367", marketName: "Will xyz:SP500 be above $7,243 on November 24, 2026?", category: "Economics" as const, closesAt: "2026-11-25T00:00:00.000Z", currentProbability: 0.576, historicalProbability: 0.168, deltaPoints: 40.8, direction: "up" as const, currentObservedAt: "2026-11-24T15:42:18.000Z", historicalObservedAt: "2026-11-24T14:42:18.000Z" },
-  { marketId: "34512", marketName: "Will the Los Angeles Lakers win their NBA matchup against the Golden State Warriors after overtime?", category: "Sports" as const, closesAt: "2026-11-25T04:00:00.000Z", currentProbability: 0.291, historicalProbability: 0.474, deltaPoints: -18.3, direction: "down" as const, currentObservedAt: "2026-11-24T15:42:18.000Z", historicalObservedAt: "2026-11-24T14:42:18.000Z" },
-  { marketId: "34603", marketName: "Will the Buffalo Bills defeat the Houston Texans in the NFL regular-season game?", category: "Sports" as const, closesAt: "2026-11-26T02:00:00.000Z", currentProbability: 0.642, historicalProbability: 0.608, deltaPoints: 3.4, direction: "up" as const, currentObservedAt: "2026-11-24T15:42:18.000Z", historicalObservedAt: "2026-11-24T14:42:18.000Z" },
+  { marketId: "34367", marketName: "Will xyz:SP500 be above $7,243 on November 24, 2026?", description: "class:priceBinary|underlying:xyz:SP500", category: "Economics" as const, venue: "out", closesAt: "2026-11-25T00:00:00.000Z", currentProbability: 0.576, historicalProbability: 0.168, deltaPoints: 40.8, direction: "up" as const, currentObservedAt: "2026-11-24T15:42:18.000Z", historicalObservedAt: "2026-11-24T14:42:18.000Z" },
+  { marketId: "34512", marketName: "Will the Los Angeles Lakers win their matchup against the Golden State Warriors after overtime?", searchTerms: ["NBA", "basketball"], category: "Sports" as const, venue: "out", closesAt: "2026-11-25T04:00:00.000Z", currentProbability: 0.291, historicalProbability: 0.474, deltaPoints: -18.3, direction: "down" as const, currentObservedAt: "2026-11-24T15:42:18.000Z", historicalObservedAt: "2026-11-24T14:42:18.000Z" },
+  { marketId: "34603", marketName: "Will the Buffalo Bills defeat the Houston Texans?", searchTerms: ["USA National Football League (NFL)", "football"], category: "Sports" as const, venue: "skew", closesAt: "2026-11-26T02:00:00.000Z", currentProbability: 0.642, historicalProbability: 0.608, deltaPoints: 3.4, direction: "up" as const, currentObservedAt: "2026-11-24T15:42:18.000Z", historicalObservedAt: "2026-11-24T14:42:18.000Z" },
 ];
 
 const output = process.env.MOVERS_FIXTURE_OUTPUT;
 const document = (markup: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Movers visual fixture</title><link rel="stylesheet" href="/global.css"></head><body>${markup}</body></html>`;
 
-async function renderFixture(state: string, windowName: "5m" | "1h" | "24h", authenticated = false) {
+async function renderFixture(
+  state: string,
+  windowName: "5m" | "1h" | "24h",
+  authenticated = false,
+  filters: { query?: string; category?: string; venue?: string } = {},
+) {
   mocks.viewer.mockResolvedValue(authenticated ? { id: "fixture-user", email: "fixture@example.test", preview: false } : null);
   mocks.snapshot.mockResolvedValue({
     state,
@@ -46,7 +51,14 @@ async function renderFixture(state: string, windowName: "5m" | "1h" | "24h", aut
     eligibleMarketCount: 267,
     insufficientHistoryCount: state === "collecting" ? 267 : 19,
   });
-  return document(renderToStaticMarkup(await MoversPage({ searchParams: Promise.resolve({ window: windowName }) })));
+  return document(renderToStaticMarkup(await MoversPage({
+    searchParams: Promise.resolve({
+      window: windowName,
+      q: filters.query,
+      category: filters.category,
+      venue: filters.venue,
+    }),
+  })));
 }
 
 beforeAll(async () => {
@@ -60,6 +72,8 @@ visualFixtureTest("writes deterministic Movers visual fixtures", async () => {
     await writeFile(path.join(output!, `live-${windowName}-anonymous.html`), await renderFixture("live", windowName));
   }
   await writeFile(path.join(output!, "live-1h-authenticated.html"), await renderFixture("live", "1h", true));
+  await writeFile(path.join(output!, "search-1h-anonymous.html"), await renderFixture("live", "1h", false, { query: "NBA" }));
+  await writeFile(path.join(output!, "filters-1h-anonymous.html"), await renderFixture("live", "1h", false, { query: "NBA", category: "Sports", venue: "out" }));
   for (const state of ["updating", "last-known", "collecting", "stale", "upstream-error", "unavailable", "empty"]) {
     await writeFile(path.join(output!, `${state}-1h-anonymous.html`), await renderFixture(state, "1h"));
   }

@@ -29,8 +29,11 @@ export type MarketProbabilityObservation = {
 export type Mover = {
   marketId: string;
   marketName: string;
+  searchTerms?: string[];
+  description?: string;
   category?: Market["category"];
   venue?: string;
+  protocolNative?: boolean;
   closesAt: string | null;
   currentProbability: number;
   historicalProbability: number;
@@ -116,8 +119,11 @@ export function calculateMovers({
     movers.push({
       marketId: market.id,
       marketName: market.name,
+      ...(market.searchTerms?.length ? { searchTerms: [...market.searchTerms] } : {}),
+      ...(market.description ? { description: market.description } : {}),
       category: market.category,
       venue: market.venue,
+      ...(market.protocolNative === true ? { protocolNative: true } : {}),
       closesAt: market.closesAt ?? null,
       currentProbability,
       historicalProbability,
