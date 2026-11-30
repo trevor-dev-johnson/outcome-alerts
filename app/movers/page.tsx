@@ -79,7 +79,7 @@ export default async function MoversPage({
     <main className="app-main movers-main">
       <div className="shell">
         <header className="movers-head">
-          <h1>Movers</h1>
+          <div><h1>Movers</h1><p className="movers-subtitle">Ranked probability changes across active HIP-4 markets.</p></div>
           <div className="movers-freshness" data-state={snapshot.state}>
             <span className={`status-dot ${snapshot.state === "live" ? "" : "status-dot-muted"}`} />
             <span className="movers-freshness-state">{freshnessState(snapshot.state)}</span>
