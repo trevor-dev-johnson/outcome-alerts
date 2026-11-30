@@ -56,12 +56,12 @@ describe("public market alert handoff", () => {
     expect(metadata.openGraph).toEqual(expect.objectContaining({
       title: `${market.name} | OddsUp`,
       url: "https://oddsup.xyz/markets/42",
-      images: [expect.objectContaining({ url: "https://oddsup.xyz/opengraph-image" })],
+      images: [expect.objectContaining({ url: "https://oddsup.xyz/brand/opengraph-image.png" })],
     }));
     expect(metadata.twitter).toEqual(expect.objectContaining({
       card: "summary_large_image",
       title: `${market.name} | OddsUp`,
-      images: [expect.objectContaining({ url: "https://oddsup.xyz/opengraph-image" })],
+      images: [expect.objectContaining({ url: "https://oddsup.xyz/brand/opengraph-image.png" })],
     }));
   });
 

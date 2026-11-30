@@ -504,3 +504,26 @@ a { color: inherit; text-decoration: none; }
   .market-card-probabilities { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .market-card-action { width: 100%; }
 }
+
+/* Market detail: current production probabilities with an explicit no-history state. */
+.detail-back { display:inline-flex; min-height:44px; align-items:center; gap:8px; color:var(--text-secondary); font-size:13px; }
+.detail-back:hover { color:var(--accent); }
+.detail-grid { align-items:start; gap:clamp(36px,6vw,84px); margin-top:30px; }
+.market-overview { min-width:0; }
+.detail-question { max-width:760px; font-size:clamp(35px,5vw,62px); font-weight:600; line-height:1.04; letter-spacing:-.045em; }
+.prob-pair { margin-top:36px; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
+.prob-hero { min-width:0; padding:24px 0; }
+.prob-hero + .prob-hero { border-left:1px solid var(--border); }
+.prob-hero strong { color:var(--foreground); font-size:clamp(42px,6vw,68px); font-weight:600; }
+.detail-meta { margin:13px 0 0; color:var(--text-muted); font-size:12px; line-height:1.5; }
+.history-unavailable { margin-top:38px; padding:22px 0; border-top:1px solid var(--border); }
+.history-unavailable h2 { margin:7px 0 8px; font-size:20px; font-weight:550; }
+.history-unavailable p:last-child { max-width:600px; margin:0; color:var(--text-muted); font-size:13px; line-height:1.6; }
+.detail-grid .form-panel { border-radius:9px; background:var(--surface); }
+
+@media (max-width: 768px) {
+  .detail-grid { margin-top:20px; }
+  .detail-question { margin-top:9px; }
+  .prob-pair { margin-top:28px; }
+  .prob-hero { padding-block:20px; }
+}
