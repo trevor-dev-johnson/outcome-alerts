@@ -1,10 +1,15 @@
+import Image from "next/image";
 import Link from "next/link";
 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <Link href="/" className="brand" aria-label="oddsup home">
-      <span className="brand-mark" aria-hidden="true" />
-      {!compact && <span className="brand-text">oddsup</span>}
+      <Image
+        src={compact ? "/brand/oddsup-mark.svg" : "/brand/oddsup-lockup.svg"}
+        alt=""
+        width={compact ? 36 : 148}
+        height={36}
+      />
     </Link>
   );
 }

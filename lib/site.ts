@@ -4,7 +4,7 @@ export const SITE_TITLE = "oddsUp — Telegram alerts for Hyperliquid HIP-4 mark
 export const SITE_DESCRIPTION =
   "Monitor Hyperliquid HIP-4 outcome markets and receive Telegram alerts when probabilities cross your thresholds.";
 export const DEFAULT_SOCIAL_IMAGE = {
-  url: `${SITE_URL}/opengraph-image`,
+  url: `${SITE_URL}/brand/opengraph-image.png`,
   width: 1200,
   height: 630,
   type: "image/png",
