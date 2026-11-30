@@ -1,20 +1,35 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SiteFooter } from "@/components/site-footer";
 import Home from "./page";
 import PrivacyPage, { metadata as privacyMetadata } from "./privacy/page";
 import TermsPage, { metadata as termsMetadata } from "./terms/page";
 
+vi.mock("@/lib/auth", () => ({ getViewer: vi.fn(async () => null) }));
+vi.mock("@/lib/hyperliquid/client", () => ({
+  getMarketsWithFallback: vi.fn(async () => ({
+    source: "live",
+    fetchedAt: "2026-11-30T00:00:00.000Z",
+    markets: [{ id: "42", name: "Will the outcome happen?", category: "Other", yesCoin: "YES", noCoin: "NO", yesPrice: 0.64, noPrice: 0.36 }],
+  })),
+}));
+
 describe("trust and policy pages", () => {
-  it("states the homepage trust principles without implying a trading product", () => {
-    const html = renderToStaticMarkup(createElement(Home));
+  it("states the homepage trust principles without implying a trading product", async () => {
+    const html = renderToStaticMarkup(await Home());
     expect(html).toContain("Free");
     expect(html).toContain("Watch-only");
     expect(html).toContain("Independent from Hyperliquid");
     expect(html).toContain('href="/markets"');
     expect(html).toContain('href="/movers"');
     expect(html).toContain("no wallet connection");
+    expect(html).toContain("Know the moment");
+    expect(html.indexOf("Set an alert")).toBeLessThan(html.indexOf("Explore markets"));
+    expect(html).toContain("Will the outcome happen?");
+    expect(html).toContain("64.0%");
+    expect(html).not.toContain("Free · Watch-only · TG Alerts");
+    expect(html).not.toContain("Illustrative probabilities");
   });
 
   it("publishes global Privacy and Terms links", () => {
