@@ -20,7 +20,7 @@ export default async function MarketsPage() {
   return <>
     <PublicNav authenticated={Boolean(viewer)} current="markets" />
     <main className="app-main"><div className="shell">
-      <header className="page-head"><div><span className="eyebrow">Live probability feed</span><h1>Markets</h1></div><p className="muted">HIP-4 outcome markets. Prices refresh automatically from Hyperliquid.</p><div className="source-label eyebrow"><span className="status-dot" />{source === "live" ? "Live" : source === "stale" ? "Updating" : "Preview"}</div></header>
+      <header className="tide-page-head"><div><h1>Markets</h1><p>Discover and monitor active Hyperliquid HIP-4 outcome markets.</p></div><div className="source-label"><span className="status-dot" />{source === "live" ? "Live data" : source === "stale" ? "Last known data" : "Fallback data"}</div></header>
       <MarketList initialMarkets={markets} initialSource={source} />
     </div></main>
   </>;
