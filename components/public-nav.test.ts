@@ -11,6 +11,7 @@ describe("PublicNav authentication state", () => {
     expect(hrefs).toEqual(["/", "/markets", "/movers", "/#faq", "/login", "/markets", "/movers", "/#faq", "/login"]);
     expect(html).toContain('href="/markets"');
     expect(html).toContain(">Sign in</a>");
+    expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain(">Dashboard</a>");
   });
 

@@ -24,9 +24,11 @@ export default async function Home() {
   const alertHref = viewer ? "/markets" : "/login?next=%2Fmarkets";
   const feedLabel = snapshot.source === "live" ? "Live feed" : snapshot.source === "stale" ? "Last-known feed" : "Preview feed";
 
-  return <main className={styles.landing} id="main">
+  return <>
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd).replace(/</g, "\\u003c") }} />
     <PublicNav authenticated={Boolean(viewer)} />
+
+    <main className={styles.landing} id="main">
 
     <section className={`${styles.hero} shell`} aria-labelledby="home-title">
       <div className={styles.heroCopy}>
@@ -83,6 +85,7 @@ export default async function Home() {
       </div>
     </section>
 
-    <section className={styles.closing} aria-labelledby="closing-title"><div className="shell"><h2 id="closing-title">Set your first alert<span>.</span></h2><p>Pick a market. Set your level. Get notified on Telegram.</p><Link href={alertHref} className="btn btn-primary">Set an alert <ArrowRight size={16} aria-hidden="true" /></Link></div></section>
-  </main>;
+      <section className={styles.closing} aria-labelledby="closing-title"><div className="shell"><h2 id="closing-title">Set your first alert<span>.</span></h2><p>Pick a market. Set your level. Get notified on Telegram.</p><Link href={alertHref} className="btn btn-primary">Set an alert <ArrowRight size={16} aria-hidden="true" /></Link></div></section>
+    </main>
+  </>;
 }

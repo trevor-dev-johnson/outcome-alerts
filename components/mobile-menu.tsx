@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type MobileMenuLink = {
   href: string;
@@ -11,6 +11,7 @@ type MobileMenuLink = {
 
 export function MobileMenu({ links }: { links: MobileMenuLink[] }) {
   const detailsRef = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
 
   useEffect(() => {
     function close() {
@@ -36,8 +37,8 @@ export function MobileMenu({ links }: { links: MobileMenuLink[] }) {
   }, []);
 
   return (
-    <details className="mobile-menu" ref={detailsRef}>
-      <summary aria-label="Toggle navigation menu">
+    <details className="mobile-menu" ref={detailsRef} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary aria-label="Toggle navigation menu" aria-expanded={open}>
         <span className="mobile-menu-icon" aria-hidden="true"><i /><i /><i /></span>
       </summary>
       <div className="mobile-menu-panel">

@@ -148,7 +148,7 @@ a { color: inherit; text-decoration: none; }
 .searchbar:focus-within { border-color: var(--signal-dim); }
 .searchbar-icon { flex: 0 0 auto; pointer-events: none; }
 .searchbar input { width: 100%; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--text); padding: 13px 0; font-size: 16px; }
-.searchbar input:focus-visible { outline: 0; }
+.searchbar input:focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
 .searchbar input::-webkit-search-cancel-button { appearance: none; }
 .searchbar-clear { display: grid; flex: 0 0 44px; min-height: 44px; place-items: center; margin-right: -12px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .searchbar-clear:hover { color: var(--text); }
@@ -534,7 +534,7 @@ a { color: inherit; text-decoration: none; }
 .alerts-head p { max-width:590px; margin:10px 0 0; color:var(--text-muted); font-size:14px; line-height:1.55; }
 .alerts-head .btn { flex:none; }
 .tabs { gap:4px; margin-top:22px; padding:4px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
-.tab { min-height:40px; border:0; border-radius:5px; color:var(--text-muted); }
+.tab { display:inline-flex; min-height:40px; align-items:center; gap:6px; padding:0 14px; border:0; border-radius:5px; color:var(--text-muted); }
 .tab.active { background:var(--surface-raised); color:var(--foreground); }
 .alert-list { gap:8px; margin-top:12px; }
 .alert-card { padding:18px; border-color:var(--border); border-radius:9px; background:color-mix(in srgb,var(--surface) 72%,transparent); }
@@ -552,6 +552,8 @@ a { color: inherit; text-decoration: none; }
 .segmented input:checked + span { background:var(--foreground); color:var(--background); }
 .threshold-wrap input { border-radius:7px; background:var(--surface-raised); }
 .telegram-prompt { border-color:var(--border); border-top-color:var(--accent); border-radius:9px; background:var(--surface); }
+.topbar { background:var(--background); backdrop-filter:none; }
+.app-main,.auth-box { animation:none; }
 
 @media (max-width: 768px) {
   .alerts-head { align-items:stretch; }

@@ -10,7 +10,6 @@
 .hero {
   padding: clamp(72px, 10vw, 128px) 0 clamp(68px, 9vw, 108px);
   border-bottom: 1px solid var(--line);
-  animation: rise .55s cubic-bezier(.2,.8,.2,1) both;
 }
 
 .hero h1 {
