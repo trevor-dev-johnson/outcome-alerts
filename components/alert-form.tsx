@@ -14,7 +14,7 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
   const showTelegramPrompt = Boolean(
     state.needsTelegram && state.alertId && dismissedAlertId !== state.alertId,
   );
-  return <aside className="form-panel" id="alert-configuration">
+  return <aside className="form-panel alert-form-panel" id="alert-configuration">
     <p className="eyebrow">New probability alert</p><h2>Choose a crossing</h2>
     <form action={action}>
       <input type="hidden" name="marketId" value={market.id} /><input type="hidden" name="marketName" value={market.name} />
@@ -38,7 +38,7 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
         <span className="telegram-icon"><Send size={19}/></span>
         <p className="eyebrow">One step left</p>
         <h2 id="telegram-prompt-title">Where should we send it?</h2>
-        <p id="telegram-prompt-description">Your alert is saved. Connect Telegram now so oddsup can notify you when this probability crosses your threshold.</p>
+        <p id="telegram-prompt-description">Your alert is saved. Connect Telegram now so oddsUp can notify you when this probability crosses your threshold.</p>
         <div className="modal-actions">
           <Link href="/settings?connect=telegram" className="btn btn-primary"><Send size={14}/> Connect Telegram</Link>
           <button className="btn btn-quiet" type="button" onClick={() => setDismissedAlertId(state.alertId ?? null)}>Not now</button>
