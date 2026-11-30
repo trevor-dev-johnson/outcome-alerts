@@ -8,11 +8,10 @@ describe("PublicNav authentication state", () => {
     const html = renderToStaticMarkup(createElement(PublicNav));
     const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
 
-    expect(hrefs).toEqual(["/", "/movers", "/markets", "/about", "/login"]);
+    expect(hrefs).toEqual(["/", "/markets", "/movers", "/#faq", "/login", "/markets", "/movers", "/#faq", "/login"]);
     expect(html).toContain('href="/markets"');
     expect(html).toContain(">Sign in</a>");
-    expect(html).not.toContain('href="/alerts"');
-    expect(html).not.toContain('href="/settings"');
+    expect(html).not.toContain(">Dashboard</a>");
   });
 
   it("shows the standard authenticated navigation without user details", () => {
@@ -22,9 +21,9 @@ describe("PublicNav authentication state", () => {
     }));
     const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
 
-    expect(hrefs).toEqual(["/", "/movers", "/markets", "/radar", "/alerts", "/settings"]);
+    expect(hrefs).toEqual(["/", "/markets", "/movers", "/#faq", "/alerts", "/markets", "/movers", "/#faq", "/alerts"]);
     expect(html).toContain('aria-current="page" href="/markets"');
     expect(html).not.toContain('href="/login"');
-    expect(html).not.toContain('href="/about"');
+    expect(html).toContain(">Dashboard</a>");
   });
 });

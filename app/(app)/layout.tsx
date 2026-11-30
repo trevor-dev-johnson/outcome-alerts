@@ -6,5 +6,5 @@ export const metadata: Metadata = {
 };
 
 export default function ApplicationLayout({ children }: { children: React.ReactNode }) {
-  return <><AppNav />{children}</>;
+  return <div className="app-shell"><a href="#main-content" className="skip-link">Skip to content</a><AppNav /><div className="app-shell-content" id="main-content">{children}</div></div>;
 }
