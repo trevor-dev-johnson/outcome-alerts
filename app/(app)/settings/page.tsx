@@ -7,7 +7,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const [profile, viewer, params] = await Promise.all([getProfile(), getViewer(), searchParams]);
   const connected = Boolean(profile?.telegram_chat_id);
   const telegramConfigured = Boolean(process.env.TELEGRAM_BOT_USERNAME);
-  return <main className="app-main"><div className="shell"><header className="page-head"><div><span className="eyebrow">Notification channel</span><h1>Settings</h1></div><p className="muted">Connect the Telegram account where you want crossing alerts delivered.</p></header>
+  return <main className="app-main"><div className="shell"><header className="page-head settings-head"><div><span className="eyebrow">Notification channel</span><h1>Settings</h1><p>Connect the Telegram account where you want crossing alerts delivered.</p></div></header>
     {params.error && <div className="notice danger">{params.error === "telegram-disconnect" ? "Could not disconnect Telegram. Please try again." : "Could not start the Telegram connection. Check the server configuration and try again."}</div>}
     {params.connect === "telegram" && !connected && telegramConfigured && <div className="notice signal">Your alert is saved. Connect Telegram to make sure you receive it.</div>}
     {params.connect === "telegram" && !connected && !telegramConfigured && <div className="notice danger">Your alert is saved, but Telegram delivery is still being configured. It will appear here as soon as the bot is ready.</div>}

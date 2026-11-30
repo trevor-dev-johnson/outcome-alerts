@@ -142,9 +142,7 @@
   font-weight: 750;
 }
 
-.reason {
-  background: linear-gradient(90deg, rgba(185,242,39,.035), transparent 74%);
-}
+.reason { background: var(--surface); }
 
 .statement {
   max-width: 620px;

@@ -18,9 +18,9 @@ export default async function LoginPage({
   const { error, next: requestedNext } = await searchParams;
   const next = safeInternalPath(typeof requestedNext === "string" ? requestedNext : null);
   return (
-    <main className="auth-page"><section className="auth-box">
+    <main className="auth-page"><section className="auth-box tide-auth-box">
       <Brand />
-      <p className="eyebrow" style={{ marginTop:42 }}>Access your alerts</p>
+      <p className="eyebrow auth-eyebrow">Access your alerts</p>
       <h1>Sign in.</h1>
       <p>We’ll email you a secure link. No password required.</p>
       {(error === "auth" || error === "session-expired") && (
@@ -28,7 +28,7 @@ export default async function LoginPage({
       )}
       {preview && <div className="notice">Local preview mode · Supabase credentials are not configured.</div>}
       <LoginForm next={next} preview={preview} />
-      <p style={{ textAlign:"center", marginTop:24 }}><Link href="/" className="muted">Back to home</Link></p>
+      <p className="auth-home-link"><Link href="/" className="muted">Back to home</Link></p>
     </section></main>
   );
 }

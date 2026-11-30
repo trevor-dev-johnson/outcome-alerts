@@ -12,7 +12,7 @@ export function LoginForm({ next, preview }: { next: string; preview: boolean })
       <input name="next" type="hidden" value={next} />
       <div className="field">
         <label htmlFor="email">Email address</label>
-        <div style={{ position: "relative" }}><Mail size={16} style={{ position:"absolute", left:14, top:15, color:"var(--muted)" }} /><input className="text-input" style={{ paddingLeft:42 }} id="email" name="email" type="email" placeholder="you@example.com" required /></div>
+        <div className="email-input"><Mail size={16} aria-hidden="true" /><input className="text-input" id="email" name="email" type="email" autoComplete="email" placeholder="you@example.com" required /></div>
       </div>
       {state.error && <p className="message danger" role="alert">{state.error}</p>}
       {state.message && <p className="message" role="status">{state.message}</p>}
