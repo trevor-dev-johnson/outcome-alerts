@@ -17,6 +17,7 @@ describe("responsive and accessibility contracts", () => {
     expect(globalCss).toMatch(/\.btn \{[\s\S]*?min-height: 44px/);
     expect(globalCss).toMatch(/\.modal-close \{[^}]*width: 44px; height: 44px/);
     expect(landingCss).toContain(".actions{align-items:center;flex-direction:row}");
+    expect(landingCss).not.toContain("flex-direction:column}.actions :global(.btn)");
   });
 
   it("uses a native modal dialog with Escape handling and explicit focus restoration", () => {
