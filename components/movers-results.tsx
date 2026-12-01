@@ -18,6 +18,7 @@ import {
 import { normalizeMarketSearchQuery } from "@/lib/market-search";
 import type { MoversSnapshot } from "@/lib/movers-data";
 import { MOVER_WINDOWS, type MoverWindow } from "@/lib/movers";
+import { moversStatePresentation } from "@/lib/movers-presentation";
 import type { MarketCategory } from "@/lib/types";
 
 function signedPoints(value: number) {
@@ -60,18 +61,10 @@ function moversHref(
   return `/movers?${params.toString()}`;
 }
 
-const stateCopy = {
-  collecting: "History is still being collected for this window. Movers will appear only when an exact comparison is available.",
-  stale: "Current market data is updating. Movers are paused so old prices are not presented as current.",
-  "upstream-error": "Live Hyperliquid market data is temporarily unavailable. No preview prices are used for Movers.",
-  unavailable: "Shared market history is temporarily unavailable. Try again shortly.",
-  empty: "No active markets currently qualify for Movers.",
-} as const;
-
 function showsMoverResults(
   state: MoversSnapshot["state"],
 ): state is "live" | "updating" | "last-known" {
-  return state === "live" || state === "updating" || state === "last-known";
+  return moversStatePresentation(state).results;
 }
 
 function moverDiscoveryRecord(mover: MoversSnapshot["movers"][number]) {
@@ -142,6 +135,7 @@ export function MoversResults({
   );
   const filtersActive = normalizeMarketSearchQuery(query).length > 0 || category !== "all" || venue !== "all";
   const snapshotState = snapshot.state;
+  const presentation = moversStatePresentation(snapshotState);
 
   const updateUrl = (next: { query: string; category: "all" | MarketCategory; venue: string }) => {
     const url = new URL(window.location.href);
@@ -217,8 +211,8 @@ export function MoversResults({
       {!showsMoverResults(snapshotState) ? (
         <section className="movers-state" aria-live="polite">
           <p className="movers-state-window">{selectedWindow} window</p>
-          <h2>{snapshot.state === "collecting" ? "Building a reliable baseline" : "Movers unavailable"}</h2>
-          <p>{stateCopy[snapshotState]}</p>
+          <h2>{presentation.title}</h2>
+          <p>{presentation.description}</p>
         </section>
       ) : (
         <>

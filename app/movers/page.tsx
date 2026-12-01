@@ -4,8 +4,9 @@ import { MoversResults } from "@/components/movers-results";
 import { PublicNav } from "@/components/public-nav";
 import { getViewer } from "@/lib/auth";
 import { isMarketCategory } from "@/lib/market-discovery";
-import { getMoversSnapshot, type MoversSnapshot } from "@/lib/movers-data";
+import { getMoversSnapshot } from "@/lib/movers-data";
 import { parseMoverWindow } from "@/lib/movers";
+import { moversStatePresentation } from "@/lib/movers-presentation";
 import { MOVERS_SOCIAL_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
 
 const title = "HIP-4 Movers | OddsUp";
@@ -41,14 +42,6 @@ function freshnessLabel(fetchedAt: string | null) {
   }).format(new Date(fetchedAt));
 }
 
-function freshnessState(state: MoversSnapshot["state"]) {
-  if (state === "live") return "Live";
-  if (state === "last-known") return "Last known";
-  if (state === "updating") return "Updating";
-  if (state === "collecting") return "Collecting history";
-  return "Updating";
-}
-
 export default async function MoversPage({
   searchParams,
 }: {
@@ -76,13 +69,13 @@ export default async function MoversPage({
 
   return <>
     <PublicNav authenticated={Boolean(viewer)} current="movers" />
-    <main className="app-main movers-main">
+    <main className="app-main movers-main" id="main">
       <div className="shell">
         <header className="movers-head">
           <div><h1>Movers</h1><p className="movers-subtitle">Ranked probability changes across active HIP-4 markets.</p></div>
           <div className="movers-freshness" data-state={snapshot.state}>
             <span className={`status-dot ${snapshot.state === "live" ? "" : "status-dot-muted"}`} />
-            <span className="movers-freshness-state">{freshnessState(snapshot.state)}</span>
+            <span className="movers-freshness-state">{moversStatePresentation(snapshot.state).label}</span>
             {freshnessLabel(snapshot.fetchedAt) && (
               <time dateTime={snapshot.fetchedAt ?? undefined}>Observed {freshnessLabel(snapshot.fetchedAt)}</time>
             )}

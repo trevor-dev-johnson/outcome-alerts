@@ -33,11 +33,12 @@ const markets = [{
   yesPrice: 0.6,
   noPrice: 0.4,
 }];
+const fetchedAt = "2026-10-02T12:00:00.000Z";
 
 describe("public Markets page", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.getMarketsWithFallback.mockResolvedValue({ markets, source: "live", fetchedAt: new Date().toISOString() });
+    mocks.getMarketsWithFallback.mockResolvedValue({ markets, source: "live", fetchedAt });
   });
 
   it("renders public market data for an anonymous visitor", async () => {
@@ -49,7 +50,7 @@ describe("public Markets page", () => {
     expect(html).toContain('data-current="markets"');
     expect(html).toContain('data-market-count="1"');
     expect(html).toContain('data-source="live"');
-    expect(mocks.marketList).toHaveBeenCalledWith({ initialMarkets: markets, initialSource: "live" }, undefined);
+    expect(mocks.marketList).toHaveBeenCalledWith({ initialMarkets: markets, initialSource: "live", initialFetchedAt: fetchedAt }, undefined);
   });
 
   it("keeps authenticated navigation without adding user data to the market list", async () => {
@@ -59,7 +60,7 @@ describe("public Markets page", () => {
 
     expect(html).toContain('data-authenticated="true"');
     expect(html).not.toContain("owner@example.com");
-    expect(mocks.marketList).toHaveBeenCalledWith({ initialMarkets: markets, initialSource: "live" }, undefined);
+    expect(mocks.marketList).toHaveBeenCalledWith({ initialMarkets: markets, initialSource: "live", initialFetchedAt: fetchedAt }, undefined);
   });
 
   it("preserves the existing noindex policy", () => {

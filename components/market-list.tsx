@@ -57,10 +57,10 @@ export function filterAndSortMarkets(markets: Market[], options: MarketDiscovery
     .map(({ market }) => market);
 }
 
-export function displayedSource(source: MarketSource, fetchedAt: string): MarketSource {
+export function displayedSource(source: MarketSource, fetchedAt: string, now = Date.now()): MarketSource {
   if (source !== "live") return source;
   const timestamp = Date.parse(fetchedAt);
-  const age = Date.now() - timestamp;
+  const age = now - timestamp;
   return Number.isFinite(timestamp) && age >= 0 && age <= MARKET_FRESHNESS_WINDOW_MS
     ? "live"
     : "stale";
@@ -69,12 +69,15 @@ export function displayedSource(source: MarketSource, fetchedAt: string): Market
 export function MarketList({
   initialMarkets,
   initialSource,
+  initialFetchedAt,
 }: {
   initialMarkets: Market[];
   initialSource: MarketSource;
+  initialFetchedAt: string;
 }) {
   const [markets, setMarkets] = useState(initialMarkets);
-  const [source, setSource] = useState<MarketSource>(initialSource);
+  const [fetchedAt, setFetchedAt] = useState(initialFetchedAt);
+  const [source, setSource] = useState<MarketSource>(() => displayedSource(initialSource, initialFetchedAt));
   const [query, setQuery] = useState(DEFAULT_MARKET_DISCOVERY_OPTIONS.query);
   const [category, setCategory] = useState<"all" | MarketCategory>(DEFAULT_MARKET_DISCOVERY_OPTIONS.category);
   const [venue, setVenue] = useState(DEFAULT_MARKET_DISCOVERY_OPTIONS.venue);
@@ -83,14 +86,24 @@ export function MarketList({
     const refresh = async () => {
       try {
         const response = await fetch("/api/markets");
+        if (!response.ok) throw new Error("Market refresh failed");
         const data = await response.json();
         setMarkets(data.markets);
+        setFetchedAt(data.fetchedAt);
         setSource(displayedSource(data.source, data.fetchedAt));
-      } catch { /* retain last known snapshot */ }
+      } catch {
+        setSource((current) => current === "live" ? "stale" : current);
+      }
     };
     const id = window.setInterval(refresh, 8_000);
-    return () => window.clearInterval(id);
-  }, []);
+    const freshnessId = window.setInterval(() => {
+      setSource((current) => displayedSource(current, fetchedAt));
+    }, 5_000);
+    return () => {
+      window.clearInterval(id);
+      window.clearInterval(freshnessId);
+    };
+  }, [fetchedAt]);
   const categories = useMemo(() => availableMarketCategories(markets, (market) => market), [markets]);
   const venues = useMemo(() => availableMarketVenues(markets, (market) => market), [markets]);
   const hasProtocolNativeMarkets = useMemo(() => markets.some((market) => market.protocolNative === true), [markets]);
@@ -112,6 +125,7 @@ export function MarketList({
   };
 
   return <>
+    <header className="tide-page-head"><div><h1>Markets</h1><p>Discover and monitor active Hyperliquid HIP-4 outcome markets.</p></div><div className="source-label"><span className="status-dot" />{source === "live" ? "Live data" : source === "stale" ? "Last known data" : "Preview data"}</div></header>
     <section className="market-discovery" aria-label="Market discovery filters">
       <MarketSearchField value={query} onChange={setQuery} />
       <MarketFilterControls

@@ -12,16 +12,15 @@ export const metadata: Metadata = {
 };
 
 export default async function MarketsPage() {
-  const [{ markets, source }, viewer] = await Promise.all([
+  const [{ markets, source, fetchedAt }, viewer] = await Promise.all([
     getMarketsWithFallback(),
     getViewer(),
   ]);
 
   return <>
     <PublicNav authenticated={Boolean(viewer)} current="markets" />
-    <main className="app-main"><div className="shell">
-      <header className="tide-page-head"><div><h1>Markets</h1><p>Discover and monitor active Hyperliquid HIP-4 outcome markets.</p></div><div className="source-label"><span className="status-dot" />{source === "live" ? "Live data" : source === "stale" ? "Last known data" : "Fallback data"}</div></header>
-      <MarketList initialMarkets={markets} initialSource={source} />
+    <main className="app-main" id="main"><div className="shell">
+      <MarketList initialMarkets={markets} initialSource={source} initialFetchedAt={fetchedAt} />
     </div></main>
   </>;
 }
