@@ -61,7 +61,7 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
 
   return <>
     <PublicNav authenticated={Boolean(viewer)} current="markets" />
-    <main className="app-main"><div className="shell">
+    <main className="app-main" id="main"><div className="shell">
       <Link href="/markets" className="detail-back"><ArrowLeft size={15} /> Back to markets</Link>
       <div className="detail-grid"><section className="market-overview"><p className="eyebrow">HIP-4 outcome · #{market.id}</p><h1 className="detail-question">{market.name}</h1>
         <div className="prob-pair"><div className="prob-hero"><span className="eyebrow">YES probability</span><strong>{formatProbability(market.yesPrice)}</strong></div><div className="prob-hero"><span className="eyebrow">NO probability</span><strong>{formatProbability(market.noPrice)}</strong></div></div>

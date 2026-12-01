@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { BellRing, Send, X } from "lucide-react";
 import { createAlert, type AlertFormState } from "@/app/(app)/markets/actions";
@@ -10,10 +10,27 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
   const [outcome, setOutcome] = useState<"YES"|"NO">("YES");
   const [dismissedAlertId, setDismissedAlertId] = useState<string | null>(null);
   const [state, action, pending] = useActionState<AlertFormState, FormData>(createAlert, {});
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const current = outcome === "YES" ? market.yesPrice : market.noPrice;
   const showTelegramPrompt = Boolean(
     state.needsTelegram && state.alertId && dismissedAlertId !== state.alertId,
   );
+  useEffect(() => {
+    if (!showTelegramPrompt) return;
+    const dialog = dialogRef.current;
+    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (dialog && !dialog.open) dialog.showModal();
+    closeRef.current?.focus();
+    return () => {
+      if (dialog?.open) dialog.close();
+      returnFocus?.focus();
+    };
+  }, [showTelegramPrompt]);
+  const dismissTelegramPrompt = () => {
+    dialogRef.current?.close();
+    setDismissedAlertId(state.alertId ?? null);
+  };
   return <aside className="form-panel alert-form-panel" id="alert-configuration">
     <p className="eyebrow">New probability alert</p><h2>Choose a crossing</h2>
     <form action={action}>
@@ -32,18 +49,16 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
       {state.success && <p className="message">{state.success}</p>}
       <button className="btn btn-primary" disabled={pending}><BellRing size={15} />{pending ? "Arming…" : "Create alert"}</button>
     </form>
-    {showTelegramPrompt && <div className="modal-backdrop" role="presentation">
-      <section className="telegram-prompt" role="dialog" aria-modal="true" aria-labelledby="telegram-prompt-title" aria-describedby="telegram-prompt-description">
-        <button className="modal-close" type="button" aria-label="Close" onClick={() => setDismissedAlertId(state.alertId ?? null)}><X size={17}/></button>
+    {showTelegramPrompt && <dialog ref={dialogRef} className="telegram-prompt" aria-labelledby="telegram-prompt-title" aria-describedby="telegram-prompt-description" onCancel={(event) => { event.preventDefault(); dismissTelegramPrompt(); }}>
+        <button ref={closeRef} className="modal-close" type="button" aria-label="Close" onClick={dismissTelegramPrompt}><X size={17}/></button>
         <span className="telegram-icon"><Send size={19}/></span>
         <p className="eyebrow">One step left</p>
         <h2 id="telegram-prompt-title">Where should we send it?</h2>
         <p id="telegram-prompt-description">Your alert is saved. Connect Telegram now so oddsUp can notify you when this probability crosses your threshold.</p>
         <div className="modal-actions">
           <Link href="/settings?connect=telegram" className="btn btn-primary"><Send size={14}/> Connect Telegram</Link>
-          <button className="btn btn-quiet" type="button" onClick={() => setDismissedAlertId(state.alertId ?? null)}>Not now</button>
+          <button className="btn btn-quiet" type="button" onClick={dismissTelegramPrompt}>Not now</button>
         </div>
-      </section>
-    </div>}
+    </dialog>}
   </aside>;
 }

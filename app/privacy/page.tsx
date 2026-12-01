@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 export default function PrivacyPage() {
   return <div className={styles.page}>
     <PublicNav />
-    <main className={styles.main}>
+    <main className={styles.main} id="main">
       <header className={styles.header}>
         <p className="eyebrow">Privacy</p>
         <h1>Privacy, in plain language.</h1>

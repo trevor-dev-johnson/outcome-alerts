@@ -45,7 +45,7 @@ export default async function AboutPage() {
 
       <PublicNav authenticated={authenticated} current="about" />
 
-      <main className={styles.main}>
+      <main className={styles.main} id="main">
         <article>
           <header className={styles.hero}>
             <p className="eyebrow">Hyperliquid HIP-4 · Probability monitoring</p>

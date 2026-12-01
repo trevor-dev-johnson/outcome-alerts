@@ -15,7 +15,7 @@ export const metadata: Metadata = {
 export default function TermsPage() {
   return <div className={styles.page}>
     <PublicNav />
-    <main className={styles.main}>
+    <main className={styles.main} id="main">
       <header className={styles.header}>
         <p className="eyebrow">Terms of use</p>
         <h1>Watch markets. Make your own decisions.</h1>

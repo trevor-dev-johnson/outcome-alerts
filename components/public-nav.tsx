@@ -19,6 +19,8 @@ export function PublicNav({
   ] as const;
 
   return (
+    <>
+    <a className="skip-link" href="#main">Skip to content</a>
     <header className="topbar">
       <div className="shell topbar-inner">
         <Brand />
@@ -32,5 +34,6 @@ export function PublicNav({
         <MobileMenu links={links.map(([href, label]) => ({ href, label, separated: href === accountHref }))} />
       </div>
     </header>
+    </>
   );
 }
