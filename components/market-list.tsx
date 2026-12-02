@@ -18,6 +18,7 @@ import {
 import type { Market, MarketCategory, MarketSource } from "@/lib/types";
 
 const MARKET_FRESHNESS_WINDOW_MS = 60_000;
+const MARKET_FILTER_CATEGORY_ORDER: MarketCategory[] = ["Crypto", "Sports", "Economics", "Business", "Other"];
 export { formatVenueLabel, MISSING_VENUE_FILTER, PROTOCOL_NATIVE_VENUE_FILTER };
 
 export interface MarketDiscoveryOptions {
@@ -112,7 +113,10 @@ export function MarketList({
       window.clearInterval(freshnessId);
     };
   }, [fetchedAt]);
-  const categories = useMemo(() => availableMarketCategories(markets, (market) => market), [markets]);
+  const categories = useMemo(() => {
+    const available = new Set(availableMarketCategories(markets, (market) => market));
+    return MARKET_FILTER_CATEGORY_ORDER.filter((option) => available.has(option));
+  }, [markets]);
   const venues = useMemo(() => availableMarketVenues(markets, (market) => market), [markets]);
   const hasProtocolNativeMarkets = useMemo(() => markets.some((market) => market.protocolNative === true), [markets]);
   const hasUnknownVenueMarkets = useMemo(() => markets.some(
@@ -159,7 +163,6 @@ export function MarketList({
       <div><span>Data status</span><strong className="lab-data-status"><i className={`status-dot ${source === "live" ? "" : "status-dot-muted"}`} />{dataLabel}</strong></div>
     </section>
     <section className="market-discovery" aria-label="Market discovery filters">
-      <MarketSearchField value={query} onChange={setQuery} />
       <MarketFilterControls
         idPrefix="market"
         categories={categories}
@@ -172,6 +175,8 @@ export function MarketList({
         hasUnknownVenueMarkets={hasUnknownVenueMarkets}
         sort={sort}
         onSortChange={setSort}
+        searchControl={<MarketSearchField value={query} onChange={setQuery} />}
+        visuallyHideSelectLabels
       />
       <div className="market-filter-summary"><span role="status" aria-live="polite">{visible.length} matching {visible.length === 1 ? "market" : "markets"}</span>{filtersActive && <button type="button" className="market-filter-reset" onClick={resetFilters}>Reset filters</button>}</div>
     </section>
