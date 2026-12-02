@@ -9,8 +9,8 @@ describe("responsive and accessibility contracts", () => {
 
   it("keeps the Alerts column and full-width action on the same 760px boundary", () => {
     expect(globalCss).toMatch(/@media \(max-width: 760px\)[\s\S]*?\.page-head \{[^}]*flex-direction:column/);
-    expect(globalCss).toMatch(/@media \(max-width: 760px\)[\s\S]*?\.alerts-head \.btn \{ width:100%/);
-    expect(globalCss).not.toContain("@media (max-width: 768px) {\r\n  .alerts-head");
+    expect(globalCss).toMatch(/@media \(max-width: 760px\)[\s\S]*?\.alerts-lab-heading \.btn \{ width:100%/);
+    expect(globalCss).not.toContain("@media (max-width: 768px) {\r\n  .alerts-lab-heading");
   });
 
   it("enforces 44px controls and preserves inline landing CTAs through mobile widths", () => {

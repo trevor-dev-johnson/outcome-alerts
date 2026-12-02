@@ -5,14 +5,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getMoversSnapshot: vi.fn(),
   getViewer: vi.fn(),
-  publicNav: vi.fn(({ authenticated }: { authenticated?: boolean }) =>
-    createElement("nav", { "data-authenticated": String(Boolean(authenticated)) }, "Public navigation"),
+  productShell: vi.fn(({ authenticated, current, children }: { authenticated?: boolean; current?: string; children?: unknown }) =>
+    createElement("div", { "data-authenticated": String(Boolean(authenticated)), "data-current": current }, children as never),
   ),
 }));
 
 vi.mock("@/lib/movers-data", () => ({ getMoversSnapshot: mocks.getMoversSnapshot }));
 vi.mock("@/lib/auth", () => ({ getViewer: mocks.getViewer }));
-vi.mock("@/components/public-nav", () => ({ PublicNav: mocks.publicNav }));
+vi.mock("@/components/product-shell", () => ({ ProductShell: mocks.productShell }));
 vi.mock("@/components/movers-refresh", () => ({ MoversRefresh: () => null }));
 
 import MoversPage from "./page";
@@ -66,7 +66,7 @@ describe("Movers public navigation", () => {
 
     expect(html).toContain('data-authenticated="true"');
     expect(html).not.toContain("owner@example.com");
-    expect(mocks.publicNav).toHaveBeenCalledWith(
+    expect(mocks.productShell).toHaveBeenCalledWith(
       expect.objectContaining({ authenticated: true, current: "movers" }),
       undefined,
     );

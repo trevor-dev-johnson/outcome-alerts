@@ -4,7 +4,7 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { notFound } from "next/navigation";
 import { AlertForm } from "@/components/alert-form";
-import { PublicNav } from "@/components/public-nav";
+import { ProductShell } from "@/components/product-shell";
 import { formatProbability } from "@/lib/format";
 import { getAuthContext } from "@/lib/auth";
 import { getMarketsWithFallback } from "@/lib/hyperliquid/client";
@@ -59,23 +59,24 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
   const alertConfigurationPath = `/markets/${market.id}#alert-configuration`;
   const loginHref = `/login?next=${encodeURIComponent(alertConfigurationPath)}`;
 
-  return <>
-    <PublicNav authenticated={Boolean(viewer)} current="markets" />
+  return <ProductShell authenticated={Boolean(viewer)} current="markets">
     <main className="app-main" id="main"><div className="shell">
       <Link href="/markets" className="detail-back"><ArrowLeft size={15} /> Back to markets</Link>
-      <div className="detail-grid"><section className="market-overview"><p className="eyebrow">HIP-4 outcome · #{market.id}</p><h1 className="detail-question">{market.name}</h1>
-        <div className="prob-pair"><div className="prob-hero"><span className="eyebrow">YES probability</span><strong>{formatProbability(market.yesPrice)}</strong></div><div className="prob-hero"><span className="eyebrow">NO probability</span><strong>{formatProbability(market.noPrice)}</strong></div></div>
+      <header className="lab-detail-title"><p>{market.category ?? "HIP-4"} · Market #{market.id}</p><h1>{market.name}</h1></header>
+      <div className="lab-detail-grid"><div className="lab-detail-main">
+        <section className="lab-detail-overview"><p>YES probability</p><strong>{formatProbability(market.yesPrice)}</strong><span>Current production midpoint</span>
+          <div className="history-unavailable" role="status"><p>Price history</p><h2>Historical data unavailable</h2><p>Production does not provide trustworthy historical probabilities for this market, so no chart is shown.</p></div>
+        </section>
+        <div className="lab-outcome-prices" aria-label={`Current probabilities for ${market.name}`}><div><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div><div><span>NO</span><strong>{formatProbability(market.noPrice)}</strong></div></div>
         <p className="detail-meta">Live midpoint prices from Hyperliquid. Outcome prices are displayed as implied probabilities.</p>
-        <div className="history-unavailable" role="status"><p className="eyebrow">Price history</p><h2>Historical data unavailable</h2><p>Historical probability data is not available from the production market feed. Current production prices are shown above without a synthetic chart.</p></div>
-      </section>{viewer
+      </div>{viewer
         ? <AlertForm market={market} telegramConnected={Boolean(profile?.telegram_chat_id)} />
-        : <aside className="form-panel" id="alert-configuration">
-            <p className="eyebrow">New probability alert</p>
-            <h2>Sign in to create alert</h2>
+        : <aside className="form-panel alert-form-panel" id="alert-configuration">
+            <div className="alert-panel-title"><span>New probability alert</span><h2>Monitor this market</h2></div>
             <p className="muted">Sign in to choose a probability crossing and receive the alert through Telegram.</p>
             <Link className="btn btn-primary" href={loginHref}>Sign in to create alert</Link>
           </aside>}
       </div>
     </div></main>
-  </>;
+  </ProductShell>;
 }

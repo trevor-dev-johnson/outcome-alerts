@@ -11,11 +11,11 @@ const mocks = vi.hoisted(() => ({
       "data-telegram-connected": String(telegramConnected),
     }),
   ),
-  publicNav: vi.fn(({ authenticated, current }: { authenticated?: boolean; current?: string }) =>
-    createElement("nav", {
+  productShell: vi.fn(({ authenticated, current, children }: { authenticated?: boolean; current?: string; children?: unknown }) =>
+    createElement("div", {
       "data-authenticated": String(Boolean(authenticated)),
       "data-current": current,
-    }, "Public navigation"),
+    }, children as never),
   ),
 }));
 
@@ -24,8 +24,8 @@ vi.mock("@/lib/hyperliquid/client", () => ({
   getMarketsWithFallback: mocks.getMarketsWithFallback,
 }));
 vi.mock("@/components/alert-form", () => ({ AlertForm: mocks.alertForm }));
-vi.mock("@/components/public-nav", () => ({
-  PublicNav: mocks.publicNav,
+vi.mock("@/components/product-shell", () => ({
+  ProductShell: mocks.productShell,
 }));
 vi.mock("next/navigation", () => ({ notFound: () => { throw new Error("not found"); } }));
 

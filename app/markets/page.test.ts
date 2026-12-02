@@ -9,9 +9,10 @@ const mocks = vi.hoisted(() => ({
     "div",
     { "data-market-count": initialMarkets.length, "data-source": initialSource },
   )),
-  publicNav: vi.fn(({ authenticated, current }) => createElement(
-    "nav",
+  productShell: vi.fn(({ authenticated, current, children }) => createElement(
+    "div",
     { "data-authenticated": String(Boolean(authenticated)), "data-current": current },
+    children,
   )),
 }));
 
@@ -20,7 +21,7 @@ vi.mock("@/lib/hyperliquid/client", () => ({
 }));
 vi.mock("@/lib/auth", () => ({ getViewer: mocks.getViewer }));
 vi.mock("@/components/market-list", () => ({ MarketList: mocks.marketList }));
-vi.mock("@/components/public-nav", () => ({ PublicNav: mocks.publicNav }));
+vi.mock("@/components/product-shell", () => ({ ProductShell: mocks.productShell }));
 
 import MarketsPage, { metadata } from "./page";
 

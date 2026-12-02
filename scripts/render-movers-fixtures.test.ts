@@ -9,19 +9,24 @@ const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), viewer: vi.fn() }));
 vi.mock("@/lib/movers-data", () => ({ getMoversSnapshot: mocks.snapshot }));
 vi.mock("@/lib/auth", () => ({ getViewer: mocks.viewer }));
 vi.mock("@/components/movers-refresh", () => ({ MoversRefresh: () => null }));
-vi.mock("@/components/public-nav", () => ({
-  PublicNav: ({ authenticated }: { authenticated?: boolean }) => createElement(
-    "header", { className: "topbar" },
-    createElement("div", { className: "shell topbar-inner" },
-      createElement("a", { className: "brand", href: "/", "aria-label": "oddsup home" },
-        createElement("span", { className: "brand-mark", "aria-hidden": "true" }),
-        createElement("span", { className: "brand-text" }, "oddsup")),
-      createElement("nav", { className: "nav", "aria-label": "Public navigation" },
-        createElement("a", { href: "/movers", "aria-current": "page" }, "Movers"),
+vi.mock("@/components/product-shell", () => ({
+  ProductShell: ({ authenticated, current, children }: { authenticated?: boolean; current?: string; children?: unknown }) => createElement(
+    "div",
+    { className: "app-shell", "data-authenticated": String(Boolean(authenticated)), "data-current": current },
+    createElement("aside", { className: "app-sidebar" },
+      createElement("a", { className: "brand", href: "/", "aria-label": "oddsup home" }, "oddsUp"),
+      createElement("nav", { "aria-label": "Desktop navigation" },
         createElement("a", { href: "/markets" }, "Markets"),
-        createElement("a", { href: authenticated ? "/alerts" : "/about" }, authenticated ? "Alerts" : "About"),
-        createElement("a", { href: authenticated ? "/settings" : "/login" }, authenticated ? "Settings" : "Sign in"))),
-  ),
+        createElement("a", { href: "/movers", "aria-current": current === "movers" ? "page" : undefined }, "Movers"),
+        createElement("a", { href: "/alerts" }, "My alerts"),
+        createElement("a", { href: "/radar" }, "Radar"))),
+    createElement("header", { className: "app-topbar" }, "Movers"),
+    createElement("div", { className: "app-shell-content", id: "main-content" }, children as never),
+    createElement("nav", { className: "app-mobile-nav", "aria-label": "Mobile navigation" },
+      createElement("a", { href: "/markets" }, "Markets"),
+      createElement("a", { href: "/movers", "aria-current": "page" }, "Movers"),
+      createElement("a", { href: "/alerts" }, "Alerts"),
+      createElement("a", { href: "/settings" }, "Settings"))),
 }));
 
 import MoversPage from "@/app/movers/page";

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight } from "lucide-react";
+import { Bell, LayoutGrid, Rows3, Table2, X } from "lucide-react";
 import { MarketFilterControls, type MarketSort } from "@/components/market-filter-controls";
 import { MarketSearchField } from "@/components/market-search-field";
 import { formatProbability } from "@/lib/format";
@@ -82,6 +82,14 @@ export function MarketList({
   const [category, setCategory] = useState<"all" | MarketCategory>(DEFAULT_MARKET_DISCOVERY_OPTIONS.category);
   const [venue, setVenue] = useState(DEFAULT_MARKET_DISCOVERY_OPTIONS.venue);
   const [sort, setSort] = useState<MarketSort>(DEFAULT_MARKET_DISCOVERY_OPTIONS.sort);
+  const [view, setView] = useState<"grid" | "table" | "hybrid">("hybrid");
+  const [showIntro, setShowIntro] = useState(true);
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      setShowIntro(window.localStorage.getItem("oddsup-markets-intro") !== "dismissed");
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, []);
   useEffect(() => {
     const refresh = async () => {
       try {
@@ -124,8 +132,32 @@ export function MarketList({
     setSort(DEFAULT_MARKET_DISCOVERY_OPTIONS.sort);
   };
 
+  const dataLabel = source === "live" ? "Live data" : source === "stale" ? "Last known data" : "Preview data";
+  const categoryCount = new Set(markets.map((market) => market.category).filter(Boolean)).size;
+  const views = [
+    ["grid", "Grid", LayoutGrid],
+    ["table", "Terminal", Table2],
+    ["hybrid", "Hybrid", Rows3],
+  ] as const;
+  const probabilityWidth = (market: Market) => market.yesPrice == null
+    ? 0
+    : Math.max(0, Math.min(100, market.yesPrice * 100));
+
   return <>
-    <header className="tide-page-head"><div><h1>Markets</h1><p>Discover and monitor active Hyperliquid HIP-4 outcome markets.</p></div><div className="source-label"><span className="status-dot" />{source === "live" ? "Live data" : source === "stale" ? "Last known data" : "Preview data"}</div></header>
+    {showIntro && <section className="lab-welcome" aria-labelledby="markets-welcome-title">
+      <button type="button" aria-label="Dismiss welcome message" onClick={() => { window.localStorage.setItem("oddsup-markets-intro", "dismissed"); setShowIntro(false); }}><X size={17} aria-hidden="true" /></button>
+      <h2 id="markets-welcome-title">Welcome to oddsUp.</h2>
+      <p>Explore Hyperliquid outcome markets, see which probabilities are moving, and set Telegram alerts for the levels that matter to you.</p>
+      <strong>Browse freely. No account needed.</strong>
+    </section>}
+    <header className="lab-page-heading"><div><h1>Markets</h1><p>Discover and monitor outcome markets.</p></div><div className="lab-view-switcher" aria-label="Market layout">
+      {views.map(([id, label, Icon]) => <button type="button" key={id} aria-pressed={view === id} aria-label={`${label} layout`} title={label} onClick={() => setView(id)}><Icon size={15} aria-hidden="true" /><span>{label}</span></button>)}
+    </div></header>
+    <section className="lab-market-overview" aria-label="Market overview">
+      <div><span>Markets</span><strong>{markets.length}</strong></div>
+      <div><span>Categories</span><strong>{categoryCount}</strong></div>
+      <div><span>Data status</span><strong className="lab-data-status"><i className={`status-dot ${source === "live" ? "" : "status-dot-muted"}`} />{dataLabel}</strong></div>
+    </section>
     <section className="market-discovery" aria-label="Market discovery filters">
       <MarketSearchField value={query} onChange={setQuery} />
       <MarketFilterControls
@@ -145,14 +177,16 @@ export function MarketList({
     </section>
     {source === "preview" && <div className="notice">Preview data is shown while live Hyperliquid outcome metadata is unavailable.</div>}
     {source === "stale" && <div className="notice">Last known prices are shown while live Hyperliquid data refreshes.</div>}
-    <div className="market-list">
-      {visible.map((market) => <article className="market-card" key={market.id}>
-        <div className="market-card-copy"><div className="market-meta"><span>{market.category ?? "HIP-4"}</span><span>Market #{market.id}</span></div><Link href={`/markets/${market.id}`} className="market-title">{market.name}</Link></div>
+    <div className={`market-list market-list-${view}`}>
+      {view === "table" && visible.length > 0 && <div className="market-table-head" aria-hidden="true"><span>Market</span><span>YES</span><span>NO</span><span>Alert</span></div>}
+      {visible.map((market) => <article className={`market-card market-card-${view}`} key={market.id}>
+        <div className="market-card-copy"><div className="market-meta"><span>{market.category ?? "HIP-4"}</span><span>{market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}</span></div><Link href={`/markets/${market.id}`} className="market-title">{market.name}</Link><span className="market-id">Market #{market.id}</span></div>
         <div className="market-card-probabilities" aria-label={`Current probabilities for ${market.name}`}>
           <div className="prob prob-yes"><span className="prob-label">YES</span><span className="prob-value live-pulse">{formatProbability(market.yesPrice)}</span></div>
           <div className="prob prob-no"><span className="prob-label">NO</span><span className="prob-value">{formatProbability(market.noPrice)}</span></div>
+          {view !== "table" && <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${probabilityWidth(market)}%` }} /></div>}
         </div>
-        <Link href={`/markets/${market.id}`} className="btn btn-quiet market-card-action" aria-label={`Set alert for ${market.name}`}>Set alert <ArrowUpRight size={14} aria-hidden="true" /></Link>
+        <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /><span>{view === "grid" ? "Set alert" : ""}</span></Link>
       </article>)}
       {!visible.length && <div className="empty"><p>No markets match the selected filters.</p><button className="btn btn-quiet" type="button" onClick={resetFilters}>Reset filters</button></div>}
     </div>

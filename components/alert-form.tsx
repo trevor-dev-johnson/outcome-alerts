@@ -32,7 +32,8 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
     setDismissedAlertId(state.alertId ?? null);
   };
   return <aside className="form-panel alert-form-panel" id="alert-configuration">
-    <p className="eyebrow">New probability alert</p><h2>Choose a crossing</h2>
+    <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2>Monitor this market</h2></div>
+    <p className="alert-panel-copy">Get notified when your target probability is reached.</p>
     <form action={action}>
       <input type="hidden" name="marketId" value={market.id} /><input type="hidden" name="marketName" value={market.name} />
       <input type="hidden" name="currentPrice" value={current ?? ""} />

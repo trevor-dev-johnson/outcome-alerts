@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDown, ArrowRight, ArrowUp, BellRing } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, BellRing, TrendingDown, TrendingUp } from "lucide-react";
 import { MarketFilterControls } from "@/components/market-filter-controls";
 import { MarketSearchField } from "@/components/market-search-field";
 import { formatProbability } from "@/lib/format";
@@ -136,6 +136,8 @@ export function MoversResults({
   const filtersActive = normalizeMarketSearchQuery(query).length > 0 || category !== "all" || venue !== "all";
   const snapshotState = snapshot.state;
   const presentation = moversStatePresentation(snapshotState);
+  const biggestRise = visibleMovers.find((mover) => mover.deltaPoints > 0);
+  const biggestFall = visibleMovers.find((mover) => mover.deltaPoints < 0);
 
   const updateUrl = (next: { query: string; category: "all" | MarketCategory; venue: string }) => {
     const url = new URL(window.location.href);
@@ -168,18 +170,34 @@ export function MoversResults({
 
   return (
     <>
-      <section className="movers-controls" aria-label="Movers controls">
-        <nav className="mover-windows" aria-label="Movement window">
+      <header className="lab-page-heading movers-lab-heading">
+        <div><h1>Movers</h1><p>Find the biggest shifts in market probability.</p></div>
+        <nav className="mover-windows" aria-label="Movement timeframe">
           {MOVER_WINDOWS.map((value) => (
-            <Link
-              key={value}
-              href={moversHref(value, { query, category, venue })}
-              aria-current={selectedWindow === value ? "page" : undefined}
-            >
-              {value}
-            </Link>
+            <Link key={value} href={moversHref(value, { query, category, venue })} aria-current={selectedWindow === value ? "page" : undefined}>{value}</Link>
           ))}
         </nav>
+      </header>
+      <div className="movers-freshness" data-state={snapshot.state}>
+        <span className={`status-dot ${snapshot.state === "live" ? "" : "status-dot-muted"}`} />
+        <span className="movers-freshness-state">{presentation.label}</span>
+        {freshnessLabel(snapshot.fetchedAt) && <time dateTime={snapshot.fetchedAt ?? undefined}>Observed {freshnessLabel(snapshot.fetchedAt)}</time>}
+      </div>
+
+      {showsMoverResults(snapshotState) && <>
+        <div className="movers-highlights">
+          {[
+            { label: "Biggest rise", row: biggestRise, Icon: TrendingUp, direction: "up" as const },
+            { label: "Biggest fall", row: biggestFall, Icon: TrendingDown, direction: "down" as const },
+          ].map(({ label, row, Icon, direction }) => <section key={label} className={`movers-highlight movers-highlight-${direction}`}>
+            <div className="movers-highlight-label"><span><Icon size={15} aria-hidden="true" /></span>{label}<small>{selectedWindow}</small></div>
+            {row ? <><strong className={`mover-${row.direction}`}>{signedPoints(row.deltaPoints)} pp</strong><Link href={`/markets/${row.marketId}`}>{row.marketName}</Link><p>{formatProbability(row.historicalProbability)} → {formatProbability(row.currentProbability)} YES</p></> : <p>No matching {direction === "up" ? "rising" : "falling"} markets.</p>}
+          </section>)}
+        </div>
+        <p className="movers-highlight-note">Highlights reflect the current search and filters; both directions remain visible.</p>
+      </>}
+
+      <section className="movers-controls" aria-label="Movers controls">
         <MarketSearchField id="movers-market-search" value={query} onChange={updateQuery} />
         <MarketFilterControls
           idPrefix="movers-market"
@@ -236,37 +254,32 @@ export function MoversResults({
             </section>
           ) : (
             <section className="movers-list" data-state={snapshot.state} aria-label={`${selectedWindow} market movers`}>
+              <div className="movers-list-head" aria-hidden="true"><span>#</span><span>Market</span><span>YES probability</span><span>Change</span><span>Alert</span></div>
               {visibleMovers.map((mover) => {
                 const DirectionIcon = mover.direction === "up" ? ArrowUp : mover.direction === "down" ? ArrowDown : ArrowRight;
                 return (
                   <article className={`mover-card mover-card-${mover.direction}`} key={mover.marketId}>
+                    <span className="mover-rank">#{rankByMarketId.get(mover.marketId)}</span>
                     <Link
                       className="mover-market-link"
                       href={`/markets/${mover.marketId}`}
                       aria-label={`View ${mover.marketName}`}
                     >
                       <span className="mover-context">
-                        <strong>#{rankByMarketId.get(mover.marketId)}</strong>
-                        <span>{mover.category ?? "HIP-4"} · Market #{mover.marketId}</span>
+                        <span>{mover.category ?? "HIP-4"} · {mover.venue ?? `Market #${mover.marketId}`}</span>
                       </span>
                       <h2 className="mover-question">{mover.marketName}</h2>
                     </Link>
-                    <div className="mover-data">
-                      <div className={`mover-change mover-${mover.direction}`}>
-                        <span className="mover-change-value mono">
-                          <DirectionIcon size={19} strokeWidth={2.25} aria-hidden="true" />
-                          <strong>{signedPoints(mover.deltaPoints)} pp</strong>
-                        </span>
-                        <span>{windowLabel(selectedWindow)} change</span>
-                      </div>
-                      <div className="mover-probabilities mono" aria-label={`YES probability moved from ${formatProbability(mover.historicalProbability)} to ${formatProbability(mover.currentProbability)}`}>
-                        <span className="mover-probability-values">
-                          <span>{formatProbability(mover.historicalProbability)}</span>
-                          <ArrowRight size={15} aria-hidden="true" />
-                          <strong>{formatProbability(mover.currentProbability)}</strong>
-                        </span>
-                        <span className="mover-probability-label">YES probability</span>
-                      </div>
+                    <div className="mover-probabilities" aria-label={`YES probability moved from ${formatProbability(mover.historicalProbability)} to ${formatProbability(mover.currentProbability)}`}>
+                      <strong>{formatProbability(mover.currentProbability)}</strong>
+                      <span>from {formatProbability(mover.historicalProbability)} YES</span>
+                    </div>
+                    <div className={`mover-change mover-${mover.direction}`}>
+                      <span className="mover-change-value mono">
+                        <DirectionIcon size={17} strokeWidth={2.25} aria-hidden="true" />
+                        <strong>{signedPoints(mover.deltaPoints)} pp</strong>
+                      </span>
+                      <span>{windowLabel(selectedWindow)} change</span>
                     </div>
                     {snapshot.state === "live" && (
                       <Link

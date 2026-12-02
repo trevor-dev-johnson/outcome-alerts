@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { MarketList } from "@/components/market-list";
-import { PublicNav } from "@/components/public-nav";
+import { ProductShell } from "@/components/product-shell";
 import { getViewer } from "@/lib/auth";
 import { getMarketsWithFallback } from "@/lib/hyperliquid/client";
 
@@ -17,10 +17,9 @@ export default async function MarketsPage() {
     getViewer(),
   ]);
 
-  return <>
-    <PublicNav authenticated={Boolean(viewer)} current="markets" />
+  return <ProductShell authenticated={Boolean(viewer)} current="markets">
     <main className="app-main" id="main"><div className="shell">
       <MarketList initialMarkets={markets} initialSource={source} initialFetchedAt={fetchedAt} />
     </div></main>
-  </>;
+  </ProductShell>;
 }

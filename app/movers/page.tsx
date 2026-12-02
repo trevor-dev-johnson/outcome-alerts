@@ -1,12 +1,11 @@
 import type { Metadata } from "next";
 import { MoversRefresh } from "@/components/movers-refresh";
 import { MoversResults } from "@/components/movers-results";
-import { PublicNav } from "@/components/public-nav";
+import { ProductShell } from "@/components/product-shell";
 import { getViewer } from "@/lib/auth";
 import { isMarketCategory } from "@/lib/market-discovery";
 import { getMoversSnapshot } from "@/lib/movers-data";
 import { parseMoverWindow } from "@/lib/movers";
-import { moversStatePresentation } from "@/lib/movers-presentation";
 import { MOVERS_SOCIAL_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
 
 const title = "HIP-4 Movers | OddsUp";
@@ -28,19 +27,6 @@ export const metadata: Metadata = {
   },
   twitter: { card: "summary_large_image", title, description, images: [MOVERS_SOCIAL_IMAGE] },
 };
-
-function freshnessLabel(fetchedAt: string | null) {
-  if (!fetchedAt) return null;
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    second: "2-digit",
-    timeZone: "UTC",
-    timeZoneName: "short",
-  }).format(new Date(fetchedAt));
-}
 
 export default async function MoversPage({
   searchParams,
@@ -67,21 +53,9 @@ export default async function MoversPage({
     getViewer(),
   ]);
 
-  return <>
-    <PublicNav authenticated={Boolean(viewer)} current="movers" />
+  return <ProductShell authenticated={Boolean(viewer)} current="movers">
     <main className="app-main movers-main" id="main">
       <div className="shell">
-        <header className="movers-head">
-          <div><h1>Movers</h1><p className="movers-subtitle">Ranked probability changes across active HIP-4 markets.</p></div>
-          <div className="movers-freshness" data-state={snapshot.state}>
-            <span className={`status-dot ${snapshot.state === "live" ? "" : "status-dot-muted"}`} />
-            <span className="movers-freshness-state">{moversStatePresentation(snapshot.state).label}</span>
-            {freshnessLabel(snapshot.fetchedAt) && (
-              <time dateTime={snapshot.fetchedAt ?? undefined}>Observed {freshnessLabel(snapshot.fetchedAt)}</time>
-            )}
-          </div>
-        </header>
-
         <MoversResults
           key={`${window}:${initialQuery}:${initialCategory}:${initialVenue}`}
           snapshot={snapshot}
@@ -94,5 +68,5 @@ export default async function MoversPage({
       </div>
       <MoversRefresh />
     </main>
-  </>;
+  </ProductShell>;
 }
