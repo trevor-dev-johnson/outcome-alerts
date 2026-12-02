@@ -530,6 +530,8 @@ a { color: inherit; text-decoration: none; }
 }
 
 /* Markets: the approved Lab layouts backed only by production market fields. */
+.markets-main { padding:0 0 80px; }
+.markets-shell { width:100%; max-width:1280px; margin:0 auto; padding:16px; }
 .lab-welcome { position:relative; margin-bottom:28px; padding:0 44px 28px 0; border-bottom:1px solid var(--border); }
 .lab-welcome > button { position:absolute; top:0; right:0; display:grid; width:44px; height:44px; place-items:center; border:0; background:transparent; color:var(--text-muted); cursor:pointer; }
 .lab-welcome > button:hover { color:var(--foreground); }
@@ -579,7 +581,7 @@ a { color: inherit; text-decoration: none; }
 .market-alert-button:hover { border-color:color-mix(in srgb,var(--accent) 40%,var(--border)); background:color-mix(in srgb,var(--accent) 5%,transparent); color:var(--accent); }
 .market-probability-bar { grid-column:1 / -1; height:6px; overflow:hidden; border-radius:999px; background:var(--surface-raised); }
 .market-probability-bar span { display:block; height:100%; border-radius:inherit; background:var(--accent); }
-.market-list-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; }
+.market-list-grid { grid-template-columns:1fr; gap:16px; }
 .market-card-grid { display:flex; min-height:250px; flex-direction:column; align-items:stretch; gap:18px; padding:20px; }
 .market-card-grid .market-card-probabilities { margin-top:auto; }
 .market-card-grid .market-alert-button { width:100%; flex:none; align-self:stretch; }
@@ -602,13 +604,25 @@ a { color: inherit; text-decoration: none; }
   .lab-market-overview strong { font-size:20px; }
   .lab-market-overview .lab-data-status { font-size:12px; }
   .market-filter-row { align-items: stretch; }
-  .market-list-grid { grid-template-columns:1fr; }
   .market-card { grid-template-columns: minmax(0,1fr); gap: 16px; padding: 16px; }
   .market-card-hybrid { grid-template-columns:minmax(0,1fr) 150px 44px; }
   .market-card-probabilities { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .market-card-hybrid .market-card-probabilities { display:grid; }
   .market-card-hybrid .market-id { display:none; }
   .market-card-table { grid-template-columns:minmax(0,1fr) 90px 90px 56px; }
+}
+
+@media (min-width: 640px) {
+  .markets-shell { padding:24px; }
+  .market-list-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+
+@media (min-width: 768px) {
+  .markets-shell { padding:32px; }
+}
+
+@media (min-width: 1280px) {
+  .markets-shell { padding:40px; }
 }
 
 @media (max-width: 560px) {

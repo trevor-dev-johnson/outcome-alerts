@@ -18,7 +18,7 @@ export default async function MarketsPage() {
   ]);
 
   return <ProductShell authenticated={Boolean(viewer)} current="markets">
-    <main className="app-main" id="main"><div className="shell">
+    <main className="app-main markets-main" id="main"><div className="markets-shell">
       <MarketList initialMarkets={markets} initialSource={source} initialFetchedAt={fetchedAt} />
     </div></main>
   </ProductShell>;
