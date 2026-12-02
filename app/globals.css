@@ -582,9 +582,22 @@ a { color: inherit; text-decoration: none; }
 .market-probability-bar { grid-column:1 / -1; height:6px; overflow:hidden; border-radius:999px; background:var(--surface-raised); }
 .market-probability-bar span { display:block; height:100%; border-radius:inherit; background:var(--accent); }
 .market-list-grid { grid-template-columns:1fr; gap:16px; }
-.market-card-grid { display:flex; min-height:250px; flex-direction:column; align-items:stretch; gap:18px; padding:20px; }
-.market-card-grid .market-card-probabilities { margin-top:auto; }
-.market-card-grid .market-alert-button { width:100%; flex:none; align-self:stretch; }
+.market-card-grid { display:flex; min-height:318px; flex-direction:column; align-items:stretch; gap:0; padding:20px; border-radius:14px; background:color-mix(in srgb,var(--surface) 40%,transparent); }
+.market-card-grid:hover { border-color:#3a5058; background:color-mix(in srgb,var(--surface) 40%,transparent); }
+.market-grid-meta { display:flex; justify-content:space-between; gap:8px; color:var(--text-muted); font-size:11px; line-height:1.25; }
+.market-grid-meta span:last-child { text-align:right; }
+.market-grid-title { min-height:48px; margin:12px 0 0; font-size:14px; font-weight:500; line-height:1.625; }
+.market-grid-title a:hover { color:var(--accent); }
+.market-grid-yes { margin-top:20px; }
+.market-grid-yes > span { display:block; color:var(--text-muted); font-size:12px; line-height:1.25; }
+.market-grid-yes > strong { display:block; margin-top:4px; color:var(--foreground); font-size:30px; font-weight:600; line-height:1.2; letter-spacing:-.025em; font-variant-numeric:tabular-nums; }
+.market-grid-probabilities { margin-top:16px; color:var(--text-muted); font-size:12px; line-height:1.25; font-variant-numeric:tabular-nums; }
+.market-grid-probabilities > span { display:block; margin-top:8px; }
+.market-grid-probabilities > span strong { color:inherit; font:inherit; }
+.market-card-grid .market-probability-bar { grid-column:auto; height:6px; }
+.market-grid-footer-space { margin-top:auto; padding-top:20px; }
+.market-grid-footer { display:flex; align-items:center; justify-content:flex-end; gap:8px; padding-top:16px; border-top:1px solid var(--border); }
+.market-grid-footer .market-alert-button { width:auto; min-height:40px; flex:none; align-self:auto; margin-top:0; padding:8px 12px; }
 .market-list-table { overflow-x:auto; border:1px solid var(--border); border-radius:12px; }
 .market-table-head,.market-card-table { min-width:720px; grid-template-columns:minmax(0,1fr) 100px 100px 64px; }
 .market-table-head { display:grid; gap:24px; padding:13px 18px; border-bottom:1px solid var(--border); background:var(--surface); color:var(--text-muted); font-size:11px; }
@@ -605,6 +618,7 @@ a { color: inherit; text-decoration: none; }
   .lab-market-overview .lab-data-status { font-size:12px; }
   .market-filter-row { align-items: stretch; }
   .market-card { grid-template-columns: minmax(0,1fr); gap: 16px; padding: 16px; }
+  .market-card-grid { gap:0; padding:20px; }
   .market-card-hybrid { grid-template-columns:minmax(0,1fr) 150px 44px; }
   .market-card-probabilities { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .market-card-hybrid .market-card-probabilities { display:grid; }

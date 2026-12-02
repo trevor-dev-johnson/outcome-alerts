@@ -179,14 +179,27 @@ export function MarketList({
     {source === "stale" && <div className="notice">Last known prices are shown while live Hyperliquid data refreshes.</div>}
     <div className={`market-list market-list-${view}`}>
       {view === "table" && visible.length > 0 && <div className="market-table-head" aria-hidden="true"><span>Market</span><span>YES</span><span>NO</span><span>Alert</span></div>}
-      {visible.map((market) => <article className={`market-card market-card-${view}`} key={market.id}>
+      {visible.map((market) => view === "grid" ? <article className="market-card market-card-grid" key={market.id}>
+        <div className="market-grid-meta"><span>{market.category ?? "HIP-4"}</span><span>{market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}</span></div>
+        <h2 className="market-grid-title"><Link href={`/markets/${market.id}`}>{market.name}</Link></h2>
+        <div className="market-grid-yes" aria-label={`Current YES probability for ${market.name}`}><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div>
+        <div className="market-grid-probabilities" aria-label={`Current probabilities for ${market.name}`}>
+          <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${probabilityWidth(market)}%` }} /></div>
+          <span>NO <strong>{formatProbability(market.noPrice)}</strong></span>
+        </div>
+        <div className="market-grid-footer-space">
+          <div className="market-grid-footer">
+            <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /><span>Set alert</span></Link>
+          </div>
+        </div>
+      </article> : <article className={`market-card market-card-${view}`} key={market.id}>
         <div className="market-card-copy"><div className="market-meta"><span>{market.category ?? "HIP-4"}</span><span>{market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}</span></div><Link href={`/markets/${market.id}`} className="market-title">{market.name}</Link><span className="market-id">Market #{market.id}</span></div>
         <div className="market-card-probabilities" aria-label={`Current probabilities for ${market.name}`}>
           <div className="prob prob-yes"><span className="prob-label">YES</span><span className="prob-value live-pulse">{formatProbability(market.yesPrice)}</span></div>
           <div className="prob prob-no"><span className="prob-label">NO</span><span className="prob-value">{formatProbability(market.noPrice)}</span></div>
           {view !== "table" && <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${probabilityWidth(market)}%` }} /></div>}
         </div>
-        <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /><span>{view === "grid" ? "Set alert" : ""}</span></Link>
+        <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /></Link>
       </article>)}
       {!visible.length && <div className="empty"><p>No markets match the selected filters.</p><button className="btn btn-quiet" type="button" onClick={resetFilters}>Reset filters</button></div>}
     </div>
