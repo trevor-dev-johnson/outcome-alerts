@@ -7,6 +7,7 @@ import {
   formatMarketVolume24hUsd,
   formatVolume24hUsd,
   formatVenueLabel,
+  MarketHybridList,
   MarketTerminalTable,
   MISSING_VENUE_FILTER,
   PROTOCOL_NATIVE_VENUE_FILTER,
@@ -117,6 +118,70 @@ describe("Markets Terminal table", () => {
     expect(html).toContain("market-terminal-movement-flat");
     expect(html).toContain("market-terminal-movement-unavailable");
     expect(html).toContain("market-terminal-volume-unavailable");
+  });
+});
+
+describe("Markets Hybrid list", () => {
+  it("matches the Lab hierarchy, omits visible IDs and NO columns, and retains accessible outcomes", () => {
+    const html = renderToStaticMarkup(createElement(MarketHybridList, {
+      markets: [market({
+        id: "42",
+        name: "Will Detroit Pistons beat Boston Celtics?",
+        category: "Sports",
+        venue: "out",
+        yesPrice: 0.45,
+        noPrice: 0.55,
+        volume24hUsd: 24_800,
+      })],
+      movement24hByMarket: { "42": movement(8.4) },
+      sparkline24hByMarket: {
+        "42": Array.from({ length: 25 }, (_, index) => [Date.UTC(2026, 11, 2, 12 + index), 0.35 + index * 0.004] as const),
+      },
+    }));
+
+    expect(html).toContain("Sports · Outcome (out)");
+    expect(html).toContain("Will Detroit Pistons beat Boston Celtics?");
+    expect(html).toContain("$24.8K vol");
+    expect(html).toContain('href="/markets/42"');
+    expect(html).toContain('href="/markets/42#alert-configuration"');
+    expect(html).toContain('aria-label="Current probabilities for Will Detroit Pistons beat Boston Celtics?: YES 45.0%, NO 55.0%"');
+    expect(html).toContain('aria-label="24-hour YES probability change: up 8.4 percentage points"');
+    expect(html).toContain("market-sparkline market-sparkline-up");
+    expect(html).toContain("24h +8.4 pp");
+    expect(html).not.toContain("Market #42");
+    expect(html).not.toContain("prob-no");
+  });
+
+  it("distinguishes positive, negative, neutral, and unavailable history without fabricating sparklines", () => {
+    const series = Array.from({ length: 25 }, (_, index) => [Date.UTC(2026, 11, 2, 12 + index), 0.5] as const);
+    const html = renderToStaticMarkup(createElement(MarketHybridList, {
+      markets: [
+        market({ id: "1", volume24hUsd: 100 }),
+        market({ id: "2", volume24hUsd: 0 }),
+        market({ id: "3", volume24hUsd: 300 }),
+        market({ id: "4", volume24hUsd: null }),
+      ],
+      movement24hByMarket: {
+        "1": movement(8.4),
+        "2": movement(-2.1),
+        "3": movement(0),
+      },
+      sparkline24hByMarket: {
+        "1": series,
+        "2": series,
+        "3": series,
+        "4": series,
+      },
+    }));
+
+    expect(html).toContain("24h +8.4 pp");
+    expect(html).toContain("24h −2.1 pp");
+    expect(html).toContain("24h 0.0 pp");
+    expect(html).toContain("24h unavailable");
+    expect(html).toContain("$0 vol");
+    expect(html).toContain("Volume unavailable");
+    expect(html.match(/class="market-sparkline/g)).toHaveLength(3);
+    expect(html).not.toMatch(/market-sparkline[^>]*market-sparkline-unavailable/);
   });
 });
 

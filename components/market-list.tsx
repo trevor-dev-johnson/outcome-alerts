@@ -107,6 +107,10 @@ export function formatMarketVolume24hUsd(value: number | null | undefined) {
   return formatted === "Unavailable" ? "Volume unavailable" : `${formatted} vol`;
 }
 
+function marketProbabilityWidth(market: Market) {
+  return market.yesPrice == null ? 0 : Math.max(0, Math.min(100, market.yesPrice * 100));
+}
+
 function MarketMovementIndicator({ movement }: { movement?: MarketMovement24h }) {
   const available = movement && Number.isFinite(movement.deltaPoints);
   const state = available ? movement.direction : "unavailable";
@@ -182,6 +186,55 @@ export function MarketTerminalTable({
       </tbody>
     </table>
   </div>;
+}
+
+export function MarketHybridList({
+  markets,
+  movement24hByMarket = {},
+  sparkline24hByMarket = {},
+}: {
+  markets: Market[];
+  movement24hByMarket?: MarketMovement24hByMarket;
+  sparkline24hByMarket?: MarketSparkline24hByMarket;
+}) {
+  return <>
+    {markets.map((market) => <article className="market-hybrid-row" key={market.id}>
+      <div className="market-hybrid-copy">
+        <p className="market-hybrid-meta">
+          {market.category ?? "HIP-4"} · {market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}
+        </p>
+        <h2 className="market-hybrid-title">
+          <Link href={`/markets/${market.id}`}>{market.name}</Link>
+        </h2>
+        <p className={`market-hybrid-volume ${
+          typeof market.volume24hUsd === "number" && Number.isFinite(market.volume24hUsd) && market.volume24hUsd >= 0
+            ? ""
+            : "market-hybrid-volume-unavailable"
+        }`}>{formatMarketVolume24hUsd(market.volume24hUsd)}</p>
+      </div>
+
+      <div className="market-hybrid-sparkline">
+        <MarketSparkline
+          series={sparkline24hByMarket[market.id]}
+          movement={movement24hByMarket[market.id]}
+        />
+      </div>
+
+      <div
+        className="market-hybrid-probability"
+        role="group"
+        aria-label={`Current probabilities for ${market.name}: YES ${formatProbability(market.yesPrice)}, NO ${formatProbability(market.noPrice)}`}
+      >
+        <p aria-hidden="true">{formatProbability(market.yesPrice)}</p>
+        <MarketMovementIndicator movement={movement24hByMarket[market.id]} />
+        <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${marketProbabilityWidth(market)}%` }} /></div>
+      </div>
+
+      <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button market-hybrid-alert" aria-label={`Set alert for ${market.name}`} title="Set alert">
+        <Bell size={15} aria-hidden="true" />
+      </Link>
+    </article>)}
+  </>;
 }
 
 export function MarketList({
@@ -283,10 +336,6 @@ export function MarketList({
     ["table", "Terminal", Table2],
     ["hybrid", "Hybrid", Rows3],
   ] as const;
-  const probabilityWidth = (market: Market) => market.yesPrice == null
-    ? 0
-    : Math.max(0, Math.min(100, market.yesPrice * 100));
-
   return <>
     {showIntro && <section className="lab-welcome" aria-labelledby="markets-welcome-title">
       <button type="button" aria-label="Dismiss welcome message" onClick={() => { window.localStorage.setItem("oddsup-markets-intro", "dismissed"); setShowIntro(false); }}><X size={17} aria-hidden="true" /></button>
@@ -327,7 +376,12 @@ export function MarketList({
         markets={visible}
         movement24hByMarket={source === "live" ? movement24hByMarket : {}}
       />}
-      {view !== "table" && visible.map((market) => view === "grid" ? <article className="market-card market-card-grid" key={market.id}>
+      {view === "hybrid" && visible.length > 0 && <MarketHybridList
+        markets={visible}
+        movement24hByMarket={source === "live" ? movement24hByMarket : {}}
+        sparkline24hByMarket={source === "live" ? sparkline24hByMarket : {}}
+      />}
+      {view === "grid" && visible.map((market) => <article className="market-card market-card-grid" key={market.id}>
         <div className="market-grid-meta"><span>{market.category ?? "HIP-4"}</span><span>{market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}</span></div>
         <h2 className="market-grid-title"><Link href={`/markets/${market.id}`}>{market.name}</Link></h2>
         <div className="market-grid-primary-row">
@@ -335,7 +389,7 @@ export function MarketList({
           {source === "live" ? <MarketSparkline series={sparkline24hByMarket[market.id]} movement={movement24hByMarket[market.id]} /> : null}
         </div>
         <div className="market-grid-probabilities" aria-label={`Current probabilities for ${market.name}`}>
-          <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${probabilityWidth(market)}%` }} /></div>
+          <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${marketProbabilityWidth(market)}%` }} /></div>
           <div className="market-grid-probability-row">
             <span>NO <strong>{formatProbability(market.noPrice)}</strong></span>
             <MarketMovementIndicator movement={source === "live" ? movement24hByMarket[market.id] : undefined} />
@@ -347,14 +401,6 @@ export function MarketList({
             <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /><span>Set alert</span></Link>
           </div>
         </div>
-      </article> : <article className={`market-card market-card-${view}`} key={market.id}>
-        <div className="market-card-copy"><div className="market-meta"><span>{market.category ?? "HIP-4"}</span><span>{market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}</span></div><Link href={`/markets/${market.id}`} className="market-title">{market.name}</Link><span className="market-id">Market #{market.id}</span></div>
-        <div className="market-card-probabilities" aria-label={`Current probabilities for ${market.name}`}>
-          <div className="prob prob-yes"><span className="prob-label">YES</span><span className="prob-value live-pulse">{formatProbability(market.yesPrice)}</span></div>
-          <div className="prob prob-no"><span className="prob-label">NO</span><span className="prob-value">{formatProbability(market.noPrice)}</span></div>
-          <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${probabilityWidth(market)}%` }} /></div>
-        </div>
-        <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /></Link>
       </article>)}
       {!visible.length && <div className="empty"><p>No markets match the selected filters.</p><button className="btn btn-quiet" type="button" onClick={resetFilters}>Reset filters</button></div>}
     </div>
