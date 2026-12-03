@@ -644,16 +644,32 @@ a { color: inherit; text-decoration: none; }
 .market-grid-footer { display:flex; align-items:center; justify-content:space-between; gap:8px; padding-top:16px; border-top:1px solid var(--border); }
 .market-grid-volume { min-width:0; color:var(--text-muted); font-size:12px; line-height:16px; font-variant-numeric:tabular-nums; }
 .market-grid-footer .market-alert-button { width:auto; min-height:40px; flex:none; align-self:auto; margin-top:0; padding:8px 12px; }
-.market-list-table { overflow-x:auto; border:1px solid var(--border); border-radius:12px; }
-.market-table-head,.market-card-table { min-width:720px; grid-template-columns:minmax(0,1fr) 100px 100px 64px; }
-.market-table-head { display:grid; gap:24px; padding:13px 18px; border-bottom:1px solid var(--border); background:var(--surface); color:var(--text-muted); font-size:11px; }
-.market-table-head span:not(:first-child) { text-align:right; }
-.market-card-table { border:0; border-radius:0; background:transparent; }
-.market-card-table + .market-card-table { border-top:1px solid var(--border); }
-.market-card-table .market-card-probabilities { display:contents; }
-.market-card-table .prob { text-align:right; }
-.market-card-table .prob-label { display:none; }
-.market-card-table .market-alert-button { justify-self:end; }
+.market-list-table { display:block; overflow-x:auto; border:1px solid var(--border); border-radius:12px; }
+.market-terminal-scroll { min-width:700px; }
+.market-terminal-table { width:100%; border-collapse:collapse; text-align:left; font-size:14px; line-height:1.5; }
+.market-terminal-table thead { background:var(--surface); }
+.market-terminal-table thead tr { border-bottom:1px solid var(--border); color:var(--text-muted); font-size:12px; line-height:1.25; }
+.market-terminal-table th { padding:16px; font-weight:500; }
+.market-terminal-table th:not(:first-child) { text-align:right; }
+.market-terminal-table tbody tr { transition:background-color .18s ease-out; }
+.market-terminal-table tbody tr + tr { border-top:1px solid var(--border); }
+.market-terminal-table tbody tr:hover { background:var(--surface); }
+.market-terminal-table td { padding:16px; vertical-align:middle; }
+.market-terminal-copy { min-width:0; }
+.market-terminal-title { display:block; overflow-wrap:anywhere; font-size:14px; font-weight:500; line-height:1.5; }
+.market-terminal-title:hover { color:var(--accent); }
+.market-terminal-meta { display:block; margin-top:4px; color:var(--text-muted); font-size:12px; line-height:1.5; }
+.market-terminal-probability { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.market-terminal-probability-yes { color:var(--positive); font-weight:600; }
+.market-terminal-probability-no { color:var(--text-secondary); }
+.market-terminal-change,.market-terminal-volume { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.market-terminal-movement { font-size:12px; font-weight:500; }
+.market-terminal-movement-up { color:var(--positive); }
+.market-terminal-movement-down { color:var(--negative); }
+.market-terminal-movement-flat,.market-terminal-volume { color:var(--text-secondary); }
+.market-terminal-movement-unavailable,.market-terminal-volume-unavailable { color:var(--text-muted); font-weight:400; }
+.market-terminal-alert-cell { text-align:right; }
+.market-terminal-alert { display:inline-flex; }
 .notice { border-color: var(--border); color: var(--text-secondary); }
 
 @media (max-width: 768px) {
@@ -664,7 +680,6 @@ a { color: inherit; text-decoration: none; }
   .market-card-probabilities { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .market-card-hybrid .market-card-probabilities { display:grid; }
   .market-card-hybrid .market-id { display:none; }
-  .market-card-table { grid-template-columns:minmax(0,1fr) 90px 90px 56px; }
 }
 
 @media (max-width: 639px) {

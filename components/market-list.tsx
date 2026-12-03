@@ -118,6 +118,72 @@ function MarketMovementIndicator({ movement }: { movement?: MarketMovement24h })
   </span>;
 }
 
+function formatTerminalMovement24h(movement: MarketMovement24h | undefined) {
+  const formatted = formatMarketMovement24h(movement);
+  return formatted === "24h unavailable" ? "Unavailable" : formatted.replace(/^24h /, "");
+}
+
+function MarketTerminalMovement({ movement }: { movement?: MarketMovement24h }) {
+  const available = movement && Number.isFinite(movement.deltaPoints);
+  const state = available ? movement.direction : "unavailable";
+  return <span
+    className={`market-terminal-movement market-terminal-movement-${state}`}
+    aria-label={describeMarketMovement24h(movement)}
+  >
+    {formatTerminalMovement24h(movement)}
+  </span>;
+}
+
+export function MarketTerminalTable({
+  markets,
+  movement24hByMarket = {},
+}: {
+  markets: Market[];
+  movement24hByMarket?: MarketMovement24hByMarket;
+}) {
+  return <div className="market-terminal-scroll">
+    <table className="market-terminal-table">
+      <thead>
+        <tr>
+          <th scope="col">Market</th>
+          <th scope="col">YES</th>
+          <th scope="col">NO</th>
+          <th scope="col">24h change</th>
+          <th scope="col">24h volume</th>
+          <th scope="col">Alert</th>
+        </tr>
+      </thead>
+      <tbody>
+        {markets.map((market) => <tr key={market.id}>
+          <td>
+            <div className="market-terminal-copy">
+              <Link href={`/markets/${market.id}`} className="market-terminal-title">{market.name}</Link>
+              <span className="market-terminal-meta">
+                {market.category ?? "HIP-4"} · {market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}
+              </span>
+            </div>
+          </td>
+          <td className="market-terminal-probability market-terminal-probability-yes">{formatProbability(market.yesPrice)}</td>
+          <td className="market-terminal-probability market-terminal-probability-no">{formatProbability(market.noPrice)}</td>
+          <td className="market-terminal-change">
+            <MarketTerminalMovement movement={movement24hByMarket[market.id]} />
+          </td>
+          <td className={`market-terminal-volume ${
+            typeof market.volume24hUsd === "number" && Number.isFinite(market.volume24hUsd) && market.volume24hUsd >= 0
+              ? ""
+              : "market-terminal-volume-unavailable"
+          }`}>{formatVolume24hUsd(market.volume24hUsd ?? null)}</td>
+          <td className="market-terminal-alert-cell">
+            <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button market-terminal-alert" aria-label={`Set alert for ${market.name}`} title="Set alert">
+              <Bell size={15} aria-hidden="true" />
+            </Link>
+          </td>
+        </tr>)}
+      </tbody>
+    </table>
+  </div>;
+}
+
 export function MarketList({
   initialMarkets,
   initialSource,
@@ -257,8 +323,11 @@ export function MarketList({
     {source === "preview" && <div className="notice">Preview data is shown while live Hyperliquid outcome metadata is unavailable.</div>}
     {source === "stale" && <div className="notice">Last known prices are shown while live Hyperliquid data refreshes.</div>}
     <div className={`market-list market-list-${view}`}>
-      {view === "table" && visible.length > 0 && <div className="market-table-head" aria-hidden="true"><span>Market</span><span>YES</span><span>NO</span><span>Alert</span></div>}
-      {visible.map((market) => view === "grid" ? <article className="market-card market-card-grid" key={market.id}>
+      {view === "table" && visible.length > 0 && <MarketTerminalTable
+        markets={visible}
+        movement24hByMarket={source === "live" ? movement24hByMarket : {}}
+      />}
+      {view !== "table" && visible.map((market) => view === "grid" ? <article className="market-card market-card-grid" key={market.id}>
         <div className="market-grid-meta"><span>{market.category ?? "HIP-4"}</span><span>{market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}</span></div>
         <h2 className="market-grid-title"><Link href={`/markets/${market.id}`}>{market.name}</Link></h2>
         <div className="market-grid-primary-row">
@@ -283,7 +352,7 @@ export function MarketList({
         <div className="market-card-probabilities" aria-label={`Current probabilities for ${market.name}`}>
           <div className="prob prob-yes"><span className="prob-label">YES</span><span className="prob-value live-pulse">{formatProbability(market.yesPrice)}</span></div>
           <div className="prob prob-no"><span className="prob-label">NO</span><span className="prob-value">{formatProbability(market.noPrice)}</span></div>
-          {view !== "table" && <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${probabilityWidth(market)}%` }} /></div>}
+          <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${probabilityWidth(market)}%` }} /></div>
         </div>
         <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /></Link>
       </article>)}

@@ -7,9 +7,12 @@ import {
   formatMarketVolume24hUsd,
   formatVolume24hUsd,
   formatVenueLabel,
+  MarketTerminalTable,
   MISSING_VENUE_FILTER,
   PROTOCOL_NATIVE_VENUE_FILTER,
 } from "./market-list";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { Market } from "@/lib/types";
 
 describe("market snapshot freshness display", () => {
@@ -56,6 +59,75 @@ describe("market volume display", () => {
     expect(formatMarketVolume24hUsd(undefined)).toBe("Volume unavailable");
   });
 });
+
+describe("Markets Terminal table", () => {
+  it("matches the Lab column order and row hierarchy without exposing the market ID", () => {
+    const html = renderToStaticMarkup(createElement(MarketTerminalTable, {
+      markets: [market({
+        id: "42",
+        name: "Will Detroit Pistons beat Boston Celtics?",
+        category: "Sports",
+        venue: "out",
+        yesPrice: 0.45,
+        noPrice: 0.55,
+        volume24hUsd: 24_800,
+      })],
+      movement24hByMarket: {
+        "42": movement(8.4),
+      },
+    }));
+
+    expect(html).toContain("<table");
+    expect(html).toMatch(/Market<\/th><th[^>]*>YES<\/th><th[^>]*>NO<\/th><th[^>]*>24h change<\/th><th[^>]*>24h volume<\/th><th[^>]*>Alert<\/th>/);
+    expect(html).toContain("Will Detroit Pistons beat Boston Celtics?");
+    expect(html).toContain("Sports · Outcome (out)");
+    expect(html).toContain('href="/markets/42"');
+    expect(html).toContain('href="/markets/42#alert-configuration"');
+    expect(html).toContain('aria-label="Set alert for Will Detroit Pistons beat Boston Celtics?"');
+    expect(html).toContain('aria-label="24-hour YES probability change: up 8.4 percentage points"');
+    expect(html).toContain("45.0%");
+    expect(html).toContain("55.0%");
+    expect(html).toContain("+8.4 pp");
+    expect(html).toContain("$24.8K");
+    expect(html).not.toContain("Market #42");
+  });
+
+  it("distinguishes positive, negative, zero, and unavailable movement and volume", () => {
+    const html = renderToStaticMarkup(createElement(MarketTerminalTable, {
+      markets: [
+        market({ id: "1", volume24hUsd: 100 }),
+        market({ id: "2", volume24hUsd: 0 }),
+        market({ id: "3", volume24hUsd: null }),
+        market({ id: "4", volume24hUsd: Number.NaN }),
+      ],
+      movement24hByMarket: {
+        "1": movement(2.1),
+        "2": movement(-1.4),
+        "3": movement(0),
+      },
+    }));
+
+    expect(html).toContain("+2.1 pp");
+    expect(html).toContain("−1.4 pp");
+    expect(html).toContain("0.0 pp");
+    expect(html).toContain("$0");
+    expect(html.match(/Unavailable/g)).toHaveLength(3);
+    expect(html).toContain("market-terminal-movement-up");
+    expect(html).toContain("market-terminal-movement-down");
+    expect(html).toContain("market-terminal-movement-flat");
+    expect(html).toContain("market-terminal-movement-unavailable");
+    expect(html).toContain("market-terminal-volume-unavailable");
+  });
+});
+
+function movement(deltaPoints: number) {
+  return {
+    deltaPoints,
+    direction: deltaPoints > 0 ? "up" as const : deltaPoints < 0 ? "down" as const : "flat" as const,
+    currentObservedAt: "2026-12-03T12:00:00.000Z",
+    historicalObservedAt: "2026-12-02T12:00:00.000Z",
+  };
+}
 
 function market(overrides: Partial<Market>): Market {
   return {
