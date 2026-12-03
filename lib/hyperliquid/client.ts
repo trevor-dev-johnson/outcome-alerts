@@ -16,6 +16,12 @@ interface OutcomeMetaItem {
   sideSpecs?: Array<{ name?: string }>;
   startTime?: number;
   endTime?: number;
+  quoteToken?: string;
+}
+
+interface SpotAssetContext {
+  coin?: string;
+  dayNtlVlm?: string;
 }
 
 interface OutcomeQuestion {
@@ -185,17 +191,19 @@ async function info<T>(requestType: string, body: Record<string, unknown>): Prom
   }
 }
 
-export async function fetchMarkets(): Promise<Market[]> {
+function supportedOutcomeItems(items: OutcomeMetaItem[]) {
+  return items.filter((item) => item.status?.toLowerCase() !== "resolved" && !item.name?.toLowerCase().includes("fallback") && item.name !== "Recurring Named Outcome");
+}
+
+function assembleMarkets(
+  metadata: { outcomes?: OutcomeMetaItem[]; questions?: OutcomeQuestion[] },
+  mids: Record<string, string>,
+) {
   const startedAt = performance.now();
-  const [metadata, mids] = await Promise.all([
-    info<{ outcomes?: OutcomeMetaItem[]; questions?: OutcomeQuestion[] }>("outcomeMeta", { type: "outcomeMeta" }),
-    info<Record<string, string>>("allMids", { type: "allMids" }),
-  ]);
   const questionByOutcome = new Map<number, OutcomeQuestion>();
   for (const question of metadata.questions ?? []) for (const id of question.namedOutcomes ?? []) questionByOutcome.set(id, question);
   const competitionByContest = contestCompetitionIndex(metadata.outcomes ?? []);
-  const markets = (metadata.outcomes ?? [])
-    .filter((item) => item.status?.toLowerCase() !== "resolved" && !item.name?.toLowerCase().includes("fallback") && item.name !== "Recurring Named Outcome")
+  const markets = supportedOutcomeItems(metadata.outcomes ?? [])
     .map((item) => {
       const id = String(item.outcome);
       const yesIndex = Math.max(0, item.sideSpecs?.findIndex((side) => side.name?.toUpperCase() === "YES") ?? 0);
@@ -217,13 +225,64 @@ export async function fetchMarkets(): Promise<Market[]> {
         yesPrice: Number.isFinite(yes) ? yes : null,
         noPrice: Number.isFinite(no) ? no : null,
         closesAt: item.endTime ? new Date(item.endTime).toISOString() : null,
-      };
+      } satisfies Market;
     });
   console.info("hyperliquid_market_assembly_timing", {
     durationMs: Math.round(performance.now() - startedAt),
     marketCount: markets.length,
   });
   return markets;
+}
+
+async function fetchMarketInputs() {
+  const [metadata, mids] = await Promise.all([
+    info<{ outcomes?: OutcomeMetaItem[]; questions?: OutcomeQuestion[] }>("outcomeMeta", { type: "outcomeMeta" }),
+    info<Record<string, string>>("allMids", { type: "allMids" }),
+  ]);
+  return { metadata, markets: assembleMarkets(metadata, mids) };
+}
+
+export function aggregateOutcomeVolume24hUsd(
+  markets: Market[],
+  outcomes: OutcomeMetaItem[],
+  contexts: SpotAssetContext[],
+) {
+  const volumes = outcomeVolume24hUsdByMarket(markets, outcomes, contexts);
+  if (!volumes) return null;
+
+  return [...volumes.values()].reduce((total, volume) => total + volume, 0);
+}
+
+export function outcomeVolume24hUsdByMarket(
+  markets: Market[],
+  outcomes: OutcomeMetaItem[],
+  contexts: SpotAssetContext[],
+) {
+  if (!markets.length) return null;
+  const supported = supportedOutcomeItems(outcomes);
+  if (supported.length !== markets.length || supported.some((outcome) => outcome.quoteToken !== "USDC")) return null;
+
+  const contextByCoin = new Map(contexts.map((context) => [context.coin, context]));
+  const volumes = new Map<string, number>();
+  const coinOwner = new Map<string, string>();
+  for (const market of markets) {
+    if (market.yesCoin === market.noCoin) return null;
+    let marketVolume = 0;
+    for (const coin of [market.yesCoin, market.noCoin]) {
+      const owner = coinOwner.get(coin);
+      if (owner && owner !== market.id) return null;
+      coinOwner.set(coin, market.id);
+      const value = Number(contextByCoin.get(coin)?.dayNtlVlm);
+      if (!Number.isFinite(value) || value < 0) return null;
+      marketVolume += value;
+    }
+    volumes.set(market.id, marketVolume);
+  }
+  return volumes;
+}
+
+export async function fetchMarkets(): Promise<Market[]> {
+  return (await fetchMarketInputs()).markets;
 }
 
 export const previewMarkets: Market[] = [
@@ -236,14 +295,26 @@ export const previewMarkets: Market[] = [
 type LiveMarketSnapshot = Omit<MarketSnapshot, "source"> & { source: "live" };
 
 async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
-  const markets = await fetchMarkets();
+  const { metadata, markets: normalizedMarkets } = await fetchMarketInputs();
+  let markets = normalizedMarkets;
   if (!markets.length) throw new Error("Hyperliquid returned no active outcome markets");
-  return { markets, source: "live", fetchedAt: new Date().toISOString() };
+  let volume24hUsd: number | null = null;
+  try {
+    const [, contexts] = await info<[unknown, SpotAssetContext[]]>("spotMetaAndAssetCtxs", { type: "spotMetaAndAssetCtxs" });
+    const volumes = outcomeVolume24hUsdByMarket(markets, metadata.outcomes ?? [], contexts);
+    if (volumes) {
+      markets = markets.map((market) => ({ ...market, volume24hUsd: volumes.get(market.id) ?? null }));
+      volume24hUsd = [...volumes.values()].reduce((total, volume) => total + volume, 0);
+    }
+  } catch (error) {
+    console.error("hip4_volume_fetch_failed", { error: error instanceof Error ? error.message : String(error) });
+  }
+  return { markets, source: "live", fetchedAt: new Date().toISOString(), volume24hUsd };
 }
 
 const loadCachedLiveMarketSnapshot = unstable_cache(
   loadLiveMarketSnapshot,
-  ["public-hip4-market-snapshot-v3"],
+  ["public-hip4-market-snapshot-v5"],
   { revalidate: MARKET_CACHE_SECONDS, tags: ["public-hip4-markets"] },
 );
 
@@ -330,7 +401,7 @@ export async function getMarketsWithFallback(): Promise<MarketSnapshot> {
       source: "preview",
       marketCount: previewMarkets.length,
     });
-    return { markets: previewMarkets, source: "preview", fetchedAt: new Date().toISOString() };
+    return { markets: previewMarkets, source: "preview", fetchedAt: new Date().toISOString(), volume24hUsd: null };
   }
 }
 

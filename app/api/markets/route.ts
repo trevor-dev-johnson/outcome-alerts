@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { getMarketsWithFallback } from "@/lib/hyperliquid/client";
+import { getMarketsPresentationSnapshot } from "@/lib/markets-data";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   const startedAt = performance.now();
-  const result = await getMarketsWithFallback();
+  const result = await getMarketsPresentationSnapshot();
   const durationMs = Math.round(performance.now() - startedAt);
   return NextResponse.json(result, {
     headers: {

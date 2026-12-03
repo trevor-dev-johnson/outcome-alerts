@@ -1,6 +1,7 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
+import { SlidersHorizontal, X } from "lucide-react";
 import {
   formatVenueLabel,
   MISSING_VENUE_FILTER,
@@ -8,7 +9,7 @@ import {
 } from "@/lib/market-discovery";
 import type { MarketCategory } from "@/lib/types";
 
-export type MarketSort = "default" | "yes-high" | "yes-low";
+export type MarketSort = "volume" | "default" | "yes-high" | "yes-low";
 
 export function MarketFilterControls({
   idPrefix,
@@ -39,6 +40,39 @@ export function MarketFilterControls({
   searchControl?: ReactNode;
   visuallyHideSelectLabels?: boolean;
 }) {
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [draftVenue, setDraftVenue] = useState(venue);
+  const [draftSort, setDraftSort] = useState<MarketSort>(sort ?? "volume");
+  const filtersActive = venue !== "all" || (sort !== undefined && sort !== "volume");
+  const dialogId = `${idPrefix}-filters`;
+
+  function openFilters() {
+    const dialog = dialogRef.current;
+    const trigger = triggerRef.current;
+    if (!dialog || !trigger) return;
+
+    setDraftVenue(venue);
+    setDraftSort(sort ?? "volume");
+    const triggerBounds = trigger.getBoundingClientRect();
+    dialog.style.setProperty("--market-filter-dialog-top", `${triggerBounds.bottom + 8}px`);
+    dialog.style.setProperty("--market-filter-dialog-right", `${Math.max(16, window.innerWidth - triggerBounds.right)}px`);
+    dialog.showModal();
+    setDialogOpen(true);
+    dialog.querySelector<HTMLSelectElement>("select")?.focus();
+  }
+
+  function closeFilters() {
+    dialogRef.current?.close();
+  }
+
+  function applyFilters() {
+    onVenueChange(draftVenue);
+    onSortChange?.(draftSort);
+    closeFilters();
+  }
+
   const categoryControls = (
     <div className="market-category-filters" role="group" aria-label="Filter by category">
       <button type="button" className="market-filter-chip" aria-pressed={category === "all"} onClick={() => onCategoryChange("all")}>All</button>
@@ -66,6 +100,7 @@ export function MarketFilterControls({
     <label className="market-filter-select" htmlFor={`${idPrefix}-sort`}>
       <span className={visuallyHideSelectLabels ? "sr-only" : undefined}>Sort</span>
       <select id={`${idPrefix}-sort`} value={sort} onChange={(event) => onSortChange(event.target.value as MarketSort)}>
+        <option value="volume">Highest volume</option>
         <option value="default">Market order</option>
         <option value="yes-high">YES: high to low</option>
         <option value="yes-low">YES: low to high</option>
@@ -78,8 +113,72 @@ export function MarketFilterControls({
       <div className="market-filter-row">
         <div className="market-filter-top-row">
           {searchControl}
-          {venueControl}
-          {sortControl}
+          <button
+            ref={triggerRef}
+            type="button"
+            className="market-filter-trigger"
+            aria-label={filtersActive ? "Open filters, filters applied" : "Open filters"}
+            aria-haspopup="dialog"
+            aria-expanded={dialogOpen}
+            aria-controls={dialogId}
+            data-active={filtersActive ? "true" : undefined}
+            onClick={openFilters}
+          >
+            <SlidersHorizontal aria-hidden="true" size={18} strokeWidth={1.8} />
+            {filtersActive && <span className="market-filter-trigger-indicator" aria-hidden="true" />}
+          </button>
+          <dialog
+            ref={dialogRef}
+            id={dialogId}
+            className="market-filter-dialog"
+            aria-labelledby={`${dialogId}-title`}
+            onCancel={(event) => {
+              event.preventDefault();
+              closeFilters();
+            }}
+            onClose={() => {
+              setDialogOpen(false);
+              triggerRef.current?.focus();
+            }}
+          >
+            <div className="market-filter-dialog-header">
+              <h2 id={`${dialogId}-title`}>Filters</h2>
+              <button type="button" aria-label="Close filters" onClick={closeFilters}>
+                <X aria-hidden="true" size={18} strokeWidth={1.8} />
+              </button>
+            </div>
+            <div className="market-filter-dialog-fields">
+              <label htmlFor={`${idPrefix}-dialog-venue`}>
+                <span>Venue</span>
+                <select id={`${idPrefix}-dialog-venue`} value={draftVenue} onChange={(event) => setDraftVenue(event.target.value)}>
+                  <option value="all">All venues</option>
+                  {venues.map((option) => <option value={option} key={option}>{formatVenueLabel(option)}</option>)}
+                  {hasProtocolNativeMarkets && <option value={PROTOCOL_NATIVE_VENUE_FILTER}>Protocol-native</option>}
+                  {hasUnknownVenueMarkets && <option value={MISSING_VENUE_FILTER}>Unknown venue</option>}
+                </select>
+              </label>
+              {sort !== undefined && onSortChange && (
+                <label htmlFor={`${idPrefix}-dialog-sort`}>
+                  <span>Sort by</span>
+                  <select id={`${idPrefix}-dialog-sort`} value={draftSort} onChange={(event) => setDraftSort(event.target.value as MarketSort)}>
+                    <option value="volume">Highest volume</option>
+                    <option value="default">Market order</option>
+                    <option value="yes-high">YES: high to low</option>
+                    <option value="yes-low">YES: low to high</option>
+                  </select>
+                </label>
+              )}
+            </div>
+            <div className="market-filter-dialog-actions">
+              <button type="button" className="market-filter-dialog-reset" onClick={() => {
+                setDraftVenue("all");
+                setDraftSort("volume");
+              }}>
+                Reset
+              </button>
+              <button type="button" className="market-filter-dialog-apply" onClick={applyFilters}>Apply filters</button>
+            </div>
+          </dialog>
         </div>
         {categoryControls}
       </div>

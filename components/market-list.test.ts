@@ -4,6 +4,8 @@ import {
   displayedSource,
   filterAndSortMarkets,
   filterMarkets,
+  formatMarketVolume24hUsd,
+  formatVolume24hUsd,
   formatVenueLabel,
   MISSING_VENUE_FILTER,
   PROTOCOL_NATIVE_VENUE_FILTER,
@@ -34,6 +36,24 @@ describe("market snapshot freshness display", () => {
     expect(displayedSource("live", "not-a-date")).toBe("stale");
     expect(displayedSource("live", "2026-09-24T12:00:00.001Z")).toBe("stale");
     expect(displayedSource("preview", "not-a-date")).toBe("preview");
+  });
+});
+
+describe("market volume display", () => {
+  it("formats authoritative USD notional compactly and fails closed", () => {
+    expect(formatVolume24hUsd(1_934_200)).toBe("$1.9M");
+    expect(formatVolume24hUsd(0)).toBe("$0");
+    expect(formatVolume24hUsd(null)).toBe("Unavailable");
+    expect(formatVolume24hUsd(Number.NaN)).toBe("Unavailable");
+    expect(formatVolume24hUsd(-1)).toBe("Unavailable");
+  });
+
+  it("distinguishes zero card volume from unavailable data", () => {
+    expect(formatMarketVolume24hUsd(24_800)).toBe("$24.8K vol");
+    expect(formatMarketVolume24hUsd(1_200_000)).toBe("$1.2M vol");
+    expect(formatMarketVolume24hUsd(0)).toBe("$0 vol");
+    expect(formatMarketVolume24hUsd(null)).toBe("Volume unavailable");
+    expect(formatMarketVolume24hUsd(undefined)).toBe("Volume unavailable");
   });
 });
 
@@ -117,12 +137,12 @@ describe("market discovery filters", () => {
     protocolNative: true,
   });
 
-  it("defaults to the complete market universe in market order", () => {
+  it("defaults to the complete market universe by highest volume", () => {
     expect(DEFAULT_MARKET_DISCOVERY_OPTIONS).toEqual({
       query: "",
       category: "all",
       venue: "all",
-      sort: "default",
+      sort: "volume",
     });
     expect(filterAndSortMarkets(
       [sports, crypto, economics, unpriced],
@@ -248,6 +268,71 @@ describe("market discovery filters", () => {
       venue: "all",
       sort: "yes-low",
     })).toEqual([economics, crypto, unpriced]);
+  });
+
+  it("sorts volume descending, preserves zero, and places missing or invalid values last", () => {
+    const highest = market({ id: "20", volume24hUsd: 1_200_000 });
+    const lower = market({ id: "10", volume24hUsd: 24_800 });
+    const zero = market({ id: "30", volume24hUsd: 0 });
+    const missing = market({ id: "40", volume24hUsd: null });
+    const invalid = market({ id: "50", volume24hUsd: Number.NaN });
+    const negative = market({ id: "60", volume24hUsd: -1 });
+
+    expect(filterAndSortMarkets([missing, zero, invalid, lower, negative, highest], {
+      ...DEFAULT_MARKET_DISCOVERY_OPTIONS,
+      sort: "volume",
+    })).toEqual([highest, lower, zero, missing, invalid, negative]);
+  });
+
+  it("uses market ID as a deterministic volume tie-break across refresh order changes", () => {
+    const first = market({ id: "2", volume24hUsd: 100 });
+    const second = market({ id: "10", volume24hUsd: 100 });
+    const selectedSort = { ...DEFAULT_MARKET_DISCOVERY_OPTIONS, sort: "volume" as const };
+
+    expect(filterAndSortMarkets([second, first], selectedSort)).toEqual([first, second]);
+    expect(filterAndSortMarkets([first, second], selectedSort)).toEqual([first, second]);
+  });
+
+  it("applies highest-volume sorting after search, category, and venue filters", () => {
+    const lowerMatch = market({
+      id: "70",
+      name: "Will Boston win the NBA game?",
+      searchTerms: ["NBA"],
+      category: "Sports",
+      venue: "out",
+      volume24hUsd: 10,
+    });
+    const higherMatch = market({
+      id: "71",
+      name: "Will New York win the NBA game?",
+      searchTerms: ["NBA"],
+      category: "Sports",
+      venue: "out",
+      volume24hUsd: 200,
+    });
+    const wrongVenue = market({
+      id: "72",
+      name: "Will Chicago win the NBA game?",
+      searchTerms: ["NBA"],
+      category: "Sports",
+      venue: "skew",
+      volume24hUsd: 500,
+    });
+    const wrongCategory = market({
+      id: "73",
+      name: "Will NBA token rise?",
+      searchTerms: ["NBA"],
+      category: "Crypto",
+      venue: "out",
+      volume24hUsd: 1_000,
+    });
+
+    expect(filterAndSortMarkets([lowerMatch, wrongVenue, wrongCategory, higherMatch], {
+      query: "NBA",
+      category: "Sports",
+      venue: "out",
+      sort: "volume",
+    })).toEqual([higherMatch, lowerMatch]);
   });
 });
 

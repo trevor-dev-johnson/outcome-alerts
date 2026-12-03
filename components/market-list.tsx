@@ -5,7 +5,16 @@ import Link from "next/link";
 import { Bell, LayoutGrid, Rows3, Table2, X } from "lucide-react";
 import { MarketFilterControls, type MarketSort } from "@/components/market-filter-controls";
 import { MarketSearchField } from "@/components/market-search-field";
+import { MarketSparkline } from "@/components/market-sparkline";
+import { useMarketDataStatus } from "@/components/market-data-status";
 import { formatProbability } from "@/lib/format";
+import {
+  describeMarketMovement24h,
+  formatMarketMovement24h,
+  type MarketMovement24h,
+  type MarketMovement24hByMarket,
+} from "@/lib/market-movements";
+import type { MarketSparkline24hByMarket } from "@/lib/market-sparklines";
 import {
   availableMarketCategories,
   availableMarketVenues,
@@ -30,7 +39,7 @@ export interface MarketDiscoveryOptions {
 
 export const DEFAULT_MARKET_DISCOVERY_OPTIONS: MarketDiscoveryOptions = {
   ...DEFAULT_MARKET_FILTER_OPTIONS,
-  sort: "default",
+  sort: "volume",
 };
 
 export function filterMarkets(markets: Market[], query: string) {
@@ -43,6 +52,22 @@ export function filterMarkets(markets: Market[], query: string) {
 export function filterAndSortMarkets(markets: Market[], options: MarketDiscoveryOptions) {
   const filtered = filterMarketDiscovery(markets, options, (market) => market);
   if (options.sort === "default") return filtered;
+
+  if (options.sort === "volume") {
+    return filtered
+      .map((market, index) => ({ market, index }))
+      .sort((a, b) => {
+        const aVolume = a.market.volume24hUsd;
+        const bVolume = b.market.volume24hUsd;
+        const aAvailable = typeof aVolume === "number" && Number.isFinite(aVolume) && aVolume >= 0;
+        const bAvailable = typeof bVolume === "number" && Number.isFinite(bVolume) && bVolume >= 0;
+        if (!aAvailable && !bAvailable) return a.market.id.localeCompare(b.market.id, undefined, { numeric: true }) || a.index - b.index;
+        if (!aAvailable) return 1;
+        if (!bAvailable) return -1;
+        return bVolume - aVolume || a.market.id.localeCompare(b.market.id, undefined, { numeric: true }) || a.index - b.index;
+      })
+      .map(({ market }) => market);
+  }
 
   const direction = options.sort === "yes-high" ? -1 : 1;
   return filtered
@@ -67,18 +92,54 @@ export function displayedSource(source: MarketSource, fetchedAt: string, now = D
     : "stale";
 }
 
+export function formatVolume24hUsd(value: number | null) {
+  if (value == null || !Number.isFinite(value) || value < 0) return "Unavailable";
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
+
+export function formatMarketVolume24hUsd(value: number | null | undefined) {
+  const formatted = formatVolume24hUsd(value ?? null);
+  return formatted === "Unavailable" ? "Volume unavailable" : `${formatted} vol`;
+}
+
+function MarketMovementIndicator({ movement }: { movement?: MarketMovement24h }) {
+  const available = movement && Number.isFinite(movement.deltaPoints);
+  const state = available ? movement.direction : "unavailable";
+  return <span
+    className={`market-grid-movement market-grid-movement-${state}`}
+    aria-label={describeMarketMovement24h(movement)}
+  >
+    {formatMarketMovement24h(movement)}
+  </span>;
+}
+
 export function MarketList({
   initialMarkets,
   initialSource,
   initialFetchedAt,
+  initialVolume24hUsd,
+  initialMovement24hByMarket,
+  initialSparkline24hByMarket,
 }: {
   initialMarkets: Market[];
   initialSource: MarketSource;
   initialFetchedAt: string;
+  initialVolume24hUsd: number | null;
+  initialMovement24hByMarket: MarketMovement24hByMarket;
+  initialSparkline24hByMarket: MarketSparkline24hByMarket;
 }) {
   const [markets, setMarkets] = useState(initialMarkets);
   const [fetchedAt, setFetchedAt] = useState(initialFetchedAt);
   const [source, setSource] = useState<MarketSource>(() => displayedSource(initialSource, initialFetchedAt));
+  const [volume24hUsd, setVolume24hUsd] = useState(initialVolume24hUsd);
+  const [movement24hByMarket, setMovement24hByMarket] = useState(initialMovement24hByMarket);
+  const [sparkline24hByMarket, setSparkline24hByMarket] = useState(initialSparkline24hByMarket);
+  const { setStatus: setMarketDataStatus } = useMarketDataStatus();
   const [query, setQuery] = useState(DEFAULT_MARKET_DISCOVERY_OPTIONS.query);
   const [category, setCategory] = useState<"all" | MarketCategory>(DEFAULT_MARKET_DISCOVERY_OPTIONS.category);
   const [venue, setVenue] = useState(DEFAULT_MARKET_DISCOVERY_OPTIONS.venue);
@@ -100,6 +161,17 @@ export function MarketList({
         setMarkets(data.markets);
         setFetchedAt(data.fetchedAt);
         setSource(displayedSource(data.source, data.fetchedAt));
+        setVolume24hUsd(typeof data.volume24hUsd === "number" ? data.volume24hUsd : null);
+        setMovement24hByMarket(
+          data.movement24hByMarket && typeof data.movement24hByMarket === "object"
+            ? data.movement24hByMarket
+            : {},
+        );
+        setSparkline24hByMarket(
+          data.sparkline24hByMarket && typeof data.sparkline24hByMarket === "object"
+            ? data.sparkline24hByMarket
+            : {},
+        );
       } catch {
         setSource((current) => current === "live" ? "stale" : current);
       }
@@ -113,6 +185,9 @@ export function MarketList({
       window.clearInterval(freshnessId);
     };
   }, [fetchedAt]);
+  useEffect(() => {
+    setMarketDataStatus({ source, fetchedAt });
+  }, [fetchedAt, setMarketDataStatus, source]);
   const categories = useMemo(() => {
     const available = new Set(availableMarketCategories(markets, (market) => market));
     return MARKET_FILTER_CATEGORY_ORDER.filter((option) => available.has(option));
@@ -128,7 +203,7 @@ export function MarketList({
     venue,
     sort,
   }), [markets, query, category, venue, sort]);
-  const filtersActive = Boolean(query.trim()) || category !== "all" || venue !== "all" || sort !== "default";
+  const filtersActive = Boolean(query.trim()) || category !== "all" || venue !== "all" || sort !== DEFAULT_MARKET_DISCOVERY_OPTIONS.sort;
   const resetFilters = () => {
     setQuery(DEFAULT_MARKET_DISCOVERY_OPTIONS.query);
     setCategory(DEFAULT_MARKET_DISCOVERY_OPTIONS.category);
@@ -136,7 +211,6 @@ export function MarketList({
     setSort(DEFAULT_MARKET_DISCOVERY_OPTIONS.sort);
   };
 
-  const dataLabel = source === "live" ? "Live data" : source === "stale" ? "Last known data" : "Preview data";
   const categoryCount = new Set(markets.map((market) => market.category).filter(Boolean)).size;
   const views = [
     ["grid", "Grid", LayoutGrid],
@@ -159,8 +233,8 @@ export function MarketList({
     </div></header>
     <section className="lab-market-overview" aria-label="Market overview">
       <div><span>Markets</span><strong>{markets.length}</strong></div>
+      <div><span>24h volume</span><strong>{formatVolume24hUsd(volume24hUsd)}</strong></div>
       <div><span>Categories</span><strong>{categoryCount}</strong></div>
-      <div><span>Data status</span><strong className="lab-data-status"><i className={`status-dot ${source === "live" ? "" : "status-dot-muted"}`} />{dataLabel}</strong></div>
     </section>
     <section className="market-discovery" aria-label="Market discovery filters">
       <MarketFilterControls
@@ -187,13 +261,20 @@ export function MarketList({
       {visible.map((market) => view === "grid" ? <article className="market-card market-card-grid" key={market.id}>
         <div className="market-grid-meta"><span>{market.category ?? "HIP-4"}</span><span>{market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}</span></div>
         <h2 className="market-grid-title"><Link href={`/markets/${market.id}`}>{market.name}</Link></h2>
-        <div className="market-grid-yes" aria-label={`Current YES probability for ${market.name}`}><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div>
+        <div className="market-grid-primary-row">
+          <div className="market-grid-yes" aria-label={`Current YES probability for ${market.name}`}><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div>
+          {source === "live" ? <MarketSparkline series={sparkline24hByMarket[market.id]} movement={movement24hByMarket[market.id]} /> : null}
+        </div>
         <div className="market-grid-probabilities" aria-label={`Current probabilities for ${market.name}`}>
           <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${probabilityWidth(market)}%` }} /></div>
-          <span>NO <strong>{formatProbability(market.noPrice)}</strong></span>
+          <div className="market-grid-probability-row">
+            <span>NO <strong>{formatProbability(market.noPrice)}</strong></span>
+            <MarketMovementIndicator movement={source === "live" ? movement24hByMarket[market.id] : undefined} />
+          </div>
         </div>
         <div className="market-grid-footer-space">
           <div className="market-grid-footer">
+            <span className="market-grid-volume">{formatMarketVolume24hUsd(market.volume24hUsd)}</span>
             <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /><span>Set alert</span></Link>
           </div>
         </div>

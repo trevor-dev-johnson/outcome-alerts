@@ -55,16 +55,25 @@ const metadata = {
     name: "template:priceTouch",
     description: "perp:HYPE|target:100|time:20261001-0000",
     status: "active",
+    quoteToken: "USDC",
     sideSpecs: [{ name: "YES" }, { name: "NO" }],
   }],
   questions: [],
 };
 const mids = { "#12090": "0.34", "#12091": "0.66" };
+const spotContexts: [Record<string, never>, Array<{ coin: string; dayNtlVlm: string; dayBaseVlm: string }>] = [{}, [
+  { coin: "#12090", dayNtlVlm: "34", dayBaseVlm: "100" },
+  { coin: "#12091", dayNtlVlm: "66", dayBaseVlm: "100" },
+]];
 
 function successfulFetch() {
   return vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as { type: string };
-    const value = body.type === "outcomeMeta" ? metadata : mids;
+    const value = body.type === "outcomeMeta"
+      ? metadata
+      : body.type === "spotMetaAndAssetCtxs"
+        ? spotContexts
+        : mids;
     return new Response(JSON.stringify(value), {
       status: 200,
       headers: { "content-type": "application/json" },
@@ -98,13 +107,15 @@ describe("public HIP-4 market snapshot cache", () => {
     const second = await getMarketsWithFallback();
 
     expect(first).toEqual(second);
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(first.volume24hUsd).toBe(100);
+    expect(first.markets[0].volume24hUsd).toBe(100);
     expect(MARKET_CACHE_SECONDS).toBe(5);
     expect(cacheState.options).toEqual({
       revalidate: 5,
       tags: ["public-hip4-markets"],
     });
-    expect(cacheState.keys).toEqual(["public-hip4-market-snapshot-v3"]);
+    expect(cacheState.keys).toEqual(["public-hip4-market-snapshot-v5"]);
   });
 
   it("refreshes the snapshot after expiry", async () => {
@@ -113,7 +124,7 @@ describe("public HIP-4 market snapshot cache", () => {
     vi.advanceTimersByTime(5_001);
     const second = await getMarketsWithFallback();
 
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(6);
     expect(Date.parse(second.fetchedAt)).toBeGreaterThan(Date.parse(first.fetchedAt));
   });
 
@@ -125,7 +136,7 @@ describe("public HIP-4 market snapshot cache", () => {
       getMarketsWithFallback(),
     ]);
 
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(3);
     expect(results.every((result) => result.source === "live")).toBe(true);
   });
 
@@ -154,15 +165,18 @@ describe("public HIP-4 market snapshot cache", () => {
 
     vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { type: string };
-      const value = body.type === "outcomeMeta" ? metadata : { "#12090": "0.55", "#12091": "0.45" };
+      const value = body.type === "outcomeMeta"
+        ? metadata
+        : body.type === "spotMetaAndAssetCtxs"
+          ? spotContexts
+          : { "#12090": "0.55", "#12091": "0.45" };
       return new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
     }));
     vi.advanceTimersByTime(5_001);
     cacheState.returnStaleOnExpiry = true;
     const whileRefreshing = await getMarketsWithFallback();
     expect(whileRefreshing.markets[0].yesPrice).toBe(0.34);
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let pendingStep = 0; pendingStep < 12; pendingStep += 1) await Promise.resolve();
 
     vi.advanceTimersByTime(10_001);
     const refreshed = await getMarketsWithFallback();
@@ -211,13 +225,31 @@ describe("public HIP-4 market snapshot cache", () => {
     expect(fallback.markets).toHaveLength(4);
   });
 
+  it("keeps live markets and reports unavailable volume when only asset contexts fail", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { type: string };
+      if (body.type === "spotMetaAndAssetCtxs") return new Response("upstream unavailable", { status: 503 });
+      const value = body.type === "outcomeMeta" ? metadata : mids;
+      return new Response(JSON.stringify(value), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }));
+    const { getMarketsWithFallback } = await importClient();
+
+    const snapshot = await getMarketsWithFallback();
+
+    expect(snapshot).toMatchObject({ source: "live", volume24hUsd: null, markets: [{ id: "1209" }] });
+    expect(snapshot.markets[0].volume24hUsd).toBeUndefined();
+  });
+
   it("performs one bounded foreground refresh for a cold Movers request", async () => {
     let calls = 0;
     vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       calls += 1;
       if (calls <= 2) return new Response("upstream unavailable", { status: 503 });
       const body = JSON.parse(String(init?.body)) as { type: string };
-      const value = body.type === "outcomeMeta" ? metadata : mids;
+      const value = body.type === "outcomeMeta" ? metadata : body.type === "spotMetaAndAssetCtxs" ? spotContexts : mids;
       return new Response(JSON.stringify(value), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -228,7 +260,7 @@ describe("public HIP-4 market snapshot cache", () => {
     const result = await getMarketsForMovers();
 
     expect(result).toMatchObject({ source: "live", markets: [{ id: "1209" }] });
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(5);
   });
 
   it("coalesces concurrent foreground retries for Movers", async () => {
@@ -237,7 +269,7 @@ describe("public HIP-4 market snapshot cache", () => {
       calls += 1;
       if (calls <= 2) return new Response("upstream unavailable", { status: 503 });
       const body = JSON.parse(String(init?.body)) as { type: string };
-      const value = body.type === "outcomeMeta" ? metadata : mids;
+      const value = body.type === "outcomeMeta" ? metadata : body.type === "spotMetaAndAssetCtxs" ? spotContexts : mids;
       return new Response(JSON.stringify(value), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -252,7 +284,7 @@ describe("public HIP-4 market snapshot cache", () => {
     ]);
 
     expect(results.every((result) => result.source === "live")).toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(fetch).toHaveBeenCalledTimes(5);
   });
 
   it("keeps Movers fail-closed when the foreground retry also fails", async () => {
@@ -272,7 +304,11 @@ describe("public HIP-4 market snapshot cache", () => {
 
     vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { type: string };
-      const value = body.type === "outcomeMeta" ? metadata : { "#12090": "0.58", "#12091": "0.42" };
+      const value = body.type === "outcomeMeta"
+        ? metadata
+        : body.type === "spotMetaAndAssetCtxs"
+          ? spotContexts
+          : { "#12090": "0.58", "#12091": "0.42" };
       return new Response(JSON.stringify(value), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -315,6 +351,104 @@ describe("public HIP-4 market snapshot cache", () => {
     const { fetchMarkets } = await importClient();
 
     expect((await fetchMarkets()).map((market) => market.id)).toEqual(["1209"]);
+  });
+});
+
+describe("HIP-4 24-hour notional volume", () => {
+  it("sums each USDC-denominated YES and NO outcome coin exactly once", async () => {
+    const { aggregateOutcomeVolume24hUsd } = await importClient();
+    const market = {
+      id: "1209",
+      name: "Will HYPE touch $100?",
+      yesCoin: "#12090",
+      noCoin: "#12091",
+      yesPrice: 0.34,
+      noPrice: 0.66,
+    };
+    const outcomes = [{
+      ...metadata.outcomes[0],
+      quoteToken: "USDC",
+    }];
+
+    expect(aggregateOutcomeVolume24hUsd(
+      [market, market],
+      [outcomes[0], outcomes[0]],
+      [
+        { coin: "#12090", dayNtlVlm: "34" },
+        { coin: "#12091", dayNtlVlm: "66" },
+      ],
+    )).toBe(100);
+  });
+
+  it("returns an authoritative per-market breakdown including true zero volume", async () => {
+    const { outcomeVolume24hUsdByMarket } = await importClient();
+    const markets = [
+      { id: "1209", name: "First", yesCoin: "#12090", noCoin: "#12091", yesPrice: 0.34, noPrice: 0.66 },
+      { id: "1210", name: "Second", yesCoin: "#12100", noCoin: "#12101", yesPrice: 0.5, noPrice: 0.5 },
+    ];
+    const outcomes = [
+      { ...metadata.outcomes[0], quoteToken: "USDC" },
+      { ...metadata.outcomes[0], outcome: 1210, quoteToken: "USDC" },
+    ];
+
+    const volumes = outcomeVolume24hUsdByMarket(markets, outcomes, [
+      { coin: "#12090", dayNtlVlm: "24.8" },
+      { coin: "#12091", dayNtlVlm: "75.2" },
+      { coin: "#12100", dayNtlVlm: "0" },
+      { coin: "#12101", dayNtlVlm: "0" },
+    ]);
+
+    expect(volumes?.get("1209")).toBe(100);
+    expect(volumes?.get("1210")).toBe(0);
+  });
+
+  it("returns unavailable instead of a partial or non-USDC aggregate", async () => {
+    const { aggregateOutcomeVolume24hUsd } = await importClient();
+    const market = {
+      id: "1209",
+      name: "Will HYPE touch $100?",
+      yesCoin: "#12090",
+      noCoin: "#12091",
+      yesPrice: 0.34,
+      noPrice: 0.66,
+    };
+
+    expect(aggregateOutcomeVolume24hUsd(
+      [market],
+      [{ ...metadata.outcomes[0], quoteToken: "USDC" }],
+      [{ coin: "#12090", dayNtlVlm: "34" }],
+    )).toBeNull();
+    expect(aggregateOutcomeVolume24hUsd(
+      [market],
+      [{ ...metadata.outcomes[0], quoteToken: "EUR" }],
+      spotContexts[1],
+    )).toBeNull();
+    expect(aggregateOutcomeVolume24hUsd(
+      [market],
+      [{ ...metadata.outcomes[0], quoteToken: "USDC" }],
+      [
+        { coin: "#12090", dayNtlVlm: "-1" },
+        { coin: "#12091", dayNtlVlm: "66" },
+      ],
+    )).toBeNull();
+  });
+
+  it("fails closed if two markets reuse an outcome coin", async () => {
+    const { outcomeVolume24hUsdByMarket } = await importClient();
+    const markets = [
+      { id: "1209", name: "First", yesCoin: "#12090", noCoin: "#12091", yesPrice: 0.34, noPrice: 0.66 },
+      { id: "1210", name: "Second", yesCoin: "#12090", noCoin: "#12101", yesPrice: 0.5, noPrice: 0.5 },
+    ];
+    const outcomes = [
+      { ...metadata.outcomes[0], quoteToken: "USDC" },
+      { ...metadata.outcomes[0], outcome: 1210, quoteToken: "USDC" },
+    ];
+
+    expect(outcomeVolume24hUsdByMarket(markets, outcomes, [
+      { coin: "#12090", dayNtlVlm: "24.8" },
+      { coin: "#12091", dayNtlVlm: "75.2" },
+      { coin: "#12101", dayNtlVlm: "0" },
+    ])).toBeNull();
   });
 });
 

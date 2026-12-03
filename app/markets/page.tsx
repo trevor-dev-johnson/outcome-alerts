@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { MarketList } from "@/components/market-list";
 import { ProductShell } from "@/components/product-shell";
 import { getViewer } from "@/lib/auth";
-import { getMarketsWithFallback } from "@/lib/hyperliquid/client";
+import { getMarketsPresentationSnapshot } from "@/lib/markets-data";
 
 export const dynamic = "force-dynamic";
 
@@ -12,14 +12,14 @@ export const metadata: Metadata = {
 };
 
 export default async function MarketsPage() {
-  const [{ markets, source, fetchedAt }, viewer] = await Promise.all([
-    getMarketsWithFallback(),
+  const [{ markets, source, fetchedAt, volume24hUsd, movement24hByMarket, sparkline24hByMarket }, viewer] = await Promise.all([
+    getMarketsPresentationSnapshot(),
     getViewer(),
   ]);
 
-  return <ProductShell authenticated={Boolean(viewer)} current="markets">
+  return <ProductShell authenticated={Boolean(viewer)} current="markets" marketDataStatus={{ source, fetchedAt }}>
     <main className="app-main markets-main" id="main"><div className="markets-shell">
-      <MarketList initialMarkets={markets} initialSource={source} initialFetchedAt={fetchedAt} />
+      <MarketList initialMarkets={markets} initialSource={source} initialFetchedAt={fetchedAt} initialVolume24hUsd={volume24hUsd} initialMovement24hByMarket={movement24hByMarket} initialSparkline24hByMarket={sparkline24hByMarket} />
     </div></main>
   </ProductShell>;
 }

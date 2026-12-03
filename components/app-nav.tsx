@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Bell, PanelLeftClose, PanelLeftOpen, Radar, Search, Settings, TrendingUp, UserRound, type LucideIcon } from "lucide-react";
 import { Brand } from "./brand";
+import { useMarketDataStatus } from "./market-data-status";
 
 type NavItem = readonly [href: string, label: string, icon: LucideIcon];
 
@@ -49,6 +50,12 @@ export function AppNav({ authenticated = false }: { authenticated?: boolean }) {
   const accountLabel = authenticated ? "Dashboard" : "Sign in";
   const ToggleIcon = compact ? PanelLeftOpen : PanelLeftClose;
   const toggleLabel = compact ? "Expand sidebar" : "Collapse sidebar";
+  const { status: marketDataStatus } = useMarketDataStatus();
+  const dataLabel = marketDataStatus?.source === "live"
+    ? "Live data"
+    : marketDataStatus?.source === "stale"
+      ? "Last known data"
+      : "Preview data";
 
   const navLink = ([href, label, Icon]: NavItem) => (
     <Link
@@ -96,7 +103,13 @@ export function AppNav({ authenticated = false }: { authenticated?: boolean }) {
       </aside>
       <header className={`app-topbar ${compact ? "app-topbar-compact" : ""}`}>
         <div className="app-breadcrumb"><Brand /><span aria-hidden="true">/</span><span>{pageName}</span></div>
-        <Link href={accountHref} className="app-account-control">{accountLabel}</Link>
+        <div className="app-topbar-actions">
+          {marketDataStatus && <span className="app-market-data-status" role="status">
+            <i className={marketDataStatus.source === "live" ? "status-dot" : "status-dot status-dot-muted"} aria-hidden="true" />
+            {dataLabel}
+          </span>}
+          <Link href={accountHref} className="app-account-control">{accountLabel}</Link>
+        </div>
       </header>
       <nav className="app-mobile-nav" aria-label="Mobile navigation">
         {mobileLinks.map(([href, label, Icon]) => (

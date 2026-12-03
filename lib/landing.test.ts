@@ -4,7 +4,7 @@ import type { MoversSnapshot } from "./movers-data";
 import type { MarketSnapshot } from "./types";
 
 const market = { id: "42", name: "Boston Celtics vs New York Knicks", category: "Sports" as const, searchTerms: ["NBA"], yesCoin: "#1", noCoin: "#2", yesPrice: .62, noPrice: .38 };
-const snapshot: MarketSnapshot = { markets: [market], source: "live", fetchedAt: "2026-10-02T12:00:00.000Z" };
+const snapshot: MarketSnapshot = { markets: [market], source: "live", fetchedAt: "2026-10-02T12:00:00.000Z", volume24hUsd: 10_000 };
 
 describe("landing presentation accuracy", () => {
   it("presents intelligible live and stale markets but never preview fallback values", () => {
