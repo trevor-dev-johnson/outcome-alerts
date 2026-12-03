@@ -76,11 +76,19 @@ describe("HIP-4 mover calculation", () => {
   });
 
   it("preserves market metadata for Movers cards", () => {
-    const result = calculate("1h", [market({ category: "Sports", venue: "out" })], [
+    const result = calculate("1h", [market({ category: "Sports", venue: "out", volume24hUsd: 0 })], [
       observation("101", 0.5, CURRENT_AT - 60 * 60_000),
     ]);
 
-    expect(result[0]).toMatchObject({ category: "Sports", venue: "out" });
+    expect(result[0]).toMatchObject({ category: "Sports", venue: "out", volume24hUsd: 0 });
+  });
+
+  it("preserves unavailable volume without inventing zero", () => {
+    const result = calculate("1h", [market({ volume24hUsd: null })], [
+      observation("101", 0.5, CURRENT_AT - 60 * 60_000),
+    ]);
+
+    expect(result[0].volume24hUsd).toBeNull();
   });
 
   it("allows an explicitly bounded durable snapshot without weakening the live default", () => {

@@ -12,6 +12,8 @@ import {
   type MoverWindow,
 } from "@/lib/movers";
 import { createPublicClient } from "@/lib/supabase/public";
+import { getMarketSparklines24h, type MarketSparkline24hByMarket } from "@/lib/market-sparklines";
+import type { MarketMovement24hByMarket } from "@/lib/market-movements";
 import type { Market, MarketCategory } from "@/lib/types";
 
 export const MOVERS_HISTORY_CACHE_SECONDS = 25;
@@ -25,6 +27,7 @@ export type MoversSnapshot = {
   fetchedAt: string | null;
   eligibleMarketCount: number;
   insufficientHistoryCount: number;
+  sparkline24hByMarket?: MarketSparkline24hByMarket;
 };
 
 function getEligibleMarkets(
@@ -273,6 +276,7 @@ async function loadDurableMoversFallback(
     fetchedAt,
     eligibleMarketCount: markets.length,
     insufficientHistoryCount: Math.max(0, markets.length - movers.length),
+    sparkline24hByMarket: {},
   };
 }
 
@@ -284,6 +288,7 @@ async function calculateMoversSnapshot(window: MoverWindow): Promise<MoversSnaps
     fetchedAt: marketSnapshot.fetchedAt,
     eligibleMarketCount: 0,
     insufficientHistoryCount: 0,
+    sparkline24hByMarket: {},
   };
 
   if (marketSnapshot.source === "preview") {
@@ -333,6 +338,17 @@ async function calculateMoversSnapshot(window: MoverWindow): Promise<MoversSnaps
     window,
     now: Date.now(),
   });
+  const movement24hByMarket: MarketMovement24hByMarket = window === "24h"
+    ? Object.fromEntries(movers.map((mover) => [mover.marketId, {
+      deltaPoints: mover.deltaPoints,
+      direction: mover.direction,
+      currentObservedAt: mover.currentObservedAt,
+      historicalObservedAt: mover.historicalObservedAt,
+    }]))
+    : {};
+  const sparkline24hByMarket = window === "24h"
+    ? await getMarketSparklines24h(marketSnapshot, movement24hByMarket)
+    : {};
 
   return {
     state: movers.length > 0
@@ -343,6 +359,7 @@ async function calculateMoversSnapshot(window: MoverWindow): Promise<MoversSnaps
     fetchedAt: marketSnapshot.fetchedAt,
     eligibleMarketCount: eligibleMarkets.length,
     insufficientHistoryCount: Math.max(0, eligibleMarkets.length - movers.length),
+    sparkline24hByMarket,
   };
 }
 
@@ -402,6 +419,7 @@ export async function getMoversSnapshot(
       fetchedAt: null,
       eligibleMarketCount: 0,
       insufficientHistoryCount: 0,
+      sparkline24hByMarket: {},
     };
   }
 }

@@ -5,8 +5,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getMoversSnapshot: vi.fn(),
   getViewer: vi.fn(),
-  productShell: vi.fn(({ authenticated, current, children }: { authenticated?: boolean; current?: string; children?: unknown }) =>
-    createElement("div", { "data-authenticated": String(Boolean(authenticated)), "data-current": current }, children as never),
+  productShell: vi.fn(({ authenticated, current, marketDataStatus, children }: { authenticated?: boolean; current?: string; marketDataStatus?: { label?: string; fetchedAt?: string }; children?: unknown }) =>
+    createElement("div", {
+      "data-authenticated": String(Boolean(authenticated)),
+      "data-current": current,
+      "data-market-status": marketDataStatus?.label,
+      "data-fetched-at": marketDataStatus?.fetchedAt,
+    }, children as never),
   ),
 }));
 
@@ -24,6 +29,7 @@ const snapshot = {
   fetchedAt: "2026-10-02T12:00:00.000Z",
   eligibleMarketCount: 1,
   insufficientHistoryCount: 1,
+  sparkline24hByMarket: {},
 };
 
 const mover = {
@@ -90,7 +96,7 @@ describe("Movers public navigation", () => {
     expect(html).toContain("#1");
     expect(html).not.toContain("#01");
     expect(html).toContain("+11.0 pp");
-    expect(html).toContain("5-minute change");
+    expect(html).toContain("5-minute YES probability change +11.0 percentage points");
     expect(html).toContain("51.0%");
     expect(html).toContain("62.0%");
     expect(html).toContain("Live");
@@ -108,8 +114,8 @@ describe("Movers public navigation", () => {
     const html = renderToStaticMarkup(page);
 
     expect(html).toContain("-18.3 pp");
-    expect(html).toContain("1-hour change");
-    expect(html).toContain("Observed Oct 2, 12:00:00 PM UTC");
+    expect(html).toContain("1-hour YES probability change -18.3 percentage points");
+    expect(html).toContain('data-fetched-at="2026-10-02T12:00:00.000Z"');
   });
 
   it("takes authenticated users directly to the existing alert form", async () => {
@@ -156,7 +162,7 @@ describe("Movers public navigation", () => {
     });
     const html = renderToStaticMarkup(page);
 
-    expect(html).toContain("1 matching market");
+    expect(html).toContain("1 market · 5m movement");
     expect(html).toContain("Buffalo Bills");
     expect(html).toContain("#2");
     expect(html).not.toContain("NFLX");
@@ -199,7 +205,7 @@ describe("Movers public navigation", () => {
     });
     const html = renderToStaticMarkup(page);
 
-    expect(html).toContain("1 matching market");
+    expect(html).toContain("1 market · 5m movement");
     expect(html).toContain("Buffalo Bills");
     expect(html).toContain("#2");
     expect(html).not.toContain("test market");
@@ -223,7 +229,7 @@ describe("Movers public navigation", () => {
     });
     const html = renderToStaticMarkup(page);
 
-    expect(html).toContain("0 matching markets");
+    expect(html).toContain("0 markets · 5m movement");
     expect(html).toContain("No Movers match the selected filters");
     expect(html).toContain("Reset filters");
     expect(html).toContain("Last known results");
@@ -301,5 +307,78 @@ describe("Movers public navigation", () => {
     expect(html).toContain("Will the test market resolve YES?");
     expect(html).not.toContain("Set alert");
     expect(html).not.toContain("alert-configuration");
+  });
+
+  it("combines minimum and direction filters while leaving both highlight directions available", async () => {
+    mocks.getViewer.mockResolvedValue(null);
+    const falling = {
+      ...mover,
+      marketId: "43",
+      marketName: "Falling market",
+      currentProbability: 0.35,
+      historicalProbability: 0.45,
+      deltaPoints: -10,
+      direction: "down" as const,
+    };
+    const smallRise = { ...mover, marketId: "44", marketName: "Small rise", deltaPoints: 1 };
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot,
+      movers: [mover, falling, smallRise],
+      insufficientHistoryCount: 0,
+    });
+
+    const page = await MoversPage({
+      searchParams: Promise.resolve({ window: "5m", min: "5", direction: "rising" }),
+    });
+    const html = renderToStaticMarkup(page);
+
+    expect(html).toContain("1 market · 5m movement");
+    expect(html).toContain("Will the test market resolve YES?");
+    expect(html).toContain("Falling market");
+    expect(html).not.toContain("Small rise");
+    expect(html).toContain('aria-pressed="true">Rising');
+    expect(html).toContain("window=1h&amp;min=5&amp;direction=rising");
+  });
+
+  it("distinguishes zero and unavailable 24-hour volume", async () => {
+    mocks.getViewer.mockResolvedValue(null);
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot,
+      movers: [
+        { ...mover, volume24hUsd: 0 },
+        { ...mover, marketId: "43", marketName: "No volume market", deltaPoints: 5, volume24hUsd: null },
+      ],
+      insufficientHistoryCount: 0,
+    });
+
+    const page = await MoversPage({ searchParams: Promise.resolve({ window: "5m" }) });
+    const html = renderToStaticMarkup(page);
+
+    expect(html).toContain("$0 24h vol");
+    expect(html).toContain("24h volume unavailable");
+  });
+
+  it("renders trustworthy 24-hour series but never relabels them for shorter windows", async () => {
+    mocks.getViewer.mockResolvedValue(null);
+    const series = Array.from({ length: 25 }, (_, index) => [
+      `2026-10-${String(index + 1).padStart(2, "0")}T00:00:00.000Z`,
+      0.4 + index * 0.005,
+    ] as const);
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot,
+      window: "24h",
+      movers: [{ ...mover, window: "24h" }],
+      insufficientHistoryCount: 0,
+      sparkline24hByMarket: { "42": series },
+    });
+
+    const dayPage = await MoversPage({ searchParams: Promise.resolve({ window: "24h" }) });
+    const dayHtml = renderToStaticMarkup(dayPage);
+    expect(dayHtml).toContain("market-sparkline");
+
+    const hourPage = await MoversPage({ searchParams: Promise.resolve({ window: "1h" }) });
+    const hourHtml = renderToStaticMarkup(hourPage);
+    expect(hourHtml).not.toContain("market-sparkline");
+    expect(hourHtml).toContain("Unavailable");
   });
 });

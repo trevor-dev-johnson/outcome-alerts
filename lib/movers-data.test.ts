@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   getMarketsWithFallback: vi.fn(),
   hasSupabaseEnv: vi.fn(() => true),
   createPublicClient: vi.fn(),
+  getMarketSparklines24h: vi.fn(async () => ({})),
 }));
 
 const cacheState = vi.hoisted(() => ({
@@ -66,6 +67,7 @@ vi.mock("@/lib/hyperliquid/client", () => ({
 }));
 vi.mock("@/lib/env", () => ({ hasSupabaseEnv: mocks.hasSupabaseEnv }));
 vi.mock("@/lib/supabase/public", () => ({ createPublicClient: mocks.createPublicClient }));
+vi.mock("@/lib/market-sparklines", () => ({ getMarketSparklines24h: mocks.getMarketSparklines24h }));
 
 import {
   getMoversSnapshot,
@@ -131,6 +133,7 @@ describe("public Movers data access", () => {
     mocks.createPublicClient.mockReturnValue({
       rpc: vi.fn(async () => ({ data: [], error: null })),
     });
+    mocks.getMarketSparklines24h.mockResolvedValue({});
   });
 
   function durableRows(overrides: Record<string, unknown> = {}) {
@@ -175,6 +178,34 @@ describe("public Movers data access", () => {
       p_tolerance_seconds: 300,
     });
     expect(JSON.stringify(result)).not.toMatch(/user_id|email|telegram|profile|alert/i);
+  });
+
+  it("loads the existing batched sparkline series only for live 24-hour movers", async () => {
+    const rpc = vi.fn(async () => ({
+      data: [{
+        market_id: "101",
+        bucket_at: "2026-09-29T12:00:00.000Z",
+        observed_at: "2026-09-29T12:00:00.000Z",
+        yes_probability: 0.5,
+      }],
+      error: null,
+    }));
+    mocks.createPublicClient.mockReturnValue({ rpc });
+    mocks.getMarketSparklines24h.mockResolvedValue({ "101": [[FETCHED_AT, 0.6]] });
+
+    const day = await getMoversSnapshot("24h", Date.parse(FETCHED_AT));
+
+    expect(mocks.getMarketSparklines24h).toHaveBeenCalledOnce();
+    expect(mocks.getMarketSparklines24h).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "live" }),
+      expect.objectContaining({ "101": expect.objectContaining({ deltaPoints: 10, direction: "up" }) }),
+    );
+    expect(day.sparkline24hByMarket).toEqual({ "101": [[FETCHED_AT, 0.6]] });
+
+    cacheState.entries.clear();
+    mocks.getMarketSparklines24h.mockClear();
+    await getMoversSnapshot("1h", Date.parse(FETCHED_AT));
+    expect(mocks.getMarketSparklines24h).not.toHaveBeenCalled();
   });
 
   it("reports insufficient history without inventing a comparison", async () => {

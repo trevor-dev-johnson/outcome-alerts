@@ -51,11 +51,11 @@ export function AppNav({ authenticated = false }: { authenticated?: boolean }) {
   const ToggleIcon = compact ? PanelLeftOpen : PanelLeftClose;
   const toggleLabel = compact ? "Expand sidebar" : "Collapse sidebar";
   const { status: marketDataStatus } = useMarketDataStatus();
-  const dataLabel = marketDataStatus?.source === "live"
+  const dataLabel = marketDataStatus?.label ?? (marketDataStatus?.source === "live"
     ? "Live data"
     : marketDataStatus?.source === "stale"
       ? "Last known data"
-      : "Preview data";
+      : "Preview data");
 
   const navLink = ([href, label, Icon]: NavItem) => (
     <Link

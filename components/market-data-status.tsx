@@ -6,6 +6,7 @@ import type { MarketSource } from "@/lib/types";
 export interface MarketDataStatus {
   source: MarketSource;
   fetchedAt: string;
+  label?: string;
 }
 
 interface MarketDataStatusContextValue {

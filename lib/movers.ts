@@ -34,6 +34,7 @@ export type Mover = {
   category?: Market["category"];
   venue?: string;
   protocolNative?: boolean;
+  volume24hUsd?: number | null;
   closesAt: string | null;
   currentProbability: number;
   historicalProbability: number;
@@ -124,6 +125,9 @@ export function calculateMovers({
       category: market.category,
       venue: market.venue,
       ...(market.protocolNative === true ? { protocolNative: true } : {}),
+      volume24hUsd: typeof market.volume24hUsd === "number" && Number.isFinite(market.volume24hUsd) && market.volume24hUsd >= 0
+        ? market.volume24hUsd
+        : null,
       closesAt: market.closesAt ?? null,
       currentProbability,
       historicalProbability,
