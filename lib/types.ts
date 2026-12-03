@@ -16,6 +16,7 @@ export interface Market {
   noCoin: string;
   yesPrice: number | null;
   noPrice: number | null;
+  volume24hUsd?: number | null;
   closesAt?: string | null;
 }
 
@@ -23,6 +24,7 @@ export interface MarketSnapshot {
   markets: Market[];
   source: MarketSource;
   fetchedAt: string;
+  volume24hUsd: number | null;
 }
 
 export interface Alert {
