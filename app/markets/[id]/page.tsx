@@ -99,7 +99,6 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
       <header className="lab-detail-title">
         <p>{market.category ?? "HIP-4"} · {marketType}</p>
         <h1>{market.name}</h1>
-        <span>{formatVolume24hUsd(market.volume24hUsd)} 24h volume</span>
       </header>
       <div className="lab-detail-grid"><div className="lab-detail-main">
         <section className="lab-detail-overview">

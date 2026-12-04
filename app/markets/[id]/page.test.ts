@@ -112,7 +112,8 @@ describe("public market alert handoff", () => {
     expect(html).not.toContain("Trade on Hyperliquid");
     expect(html).not.toContain("app.hyperliquid.xyz/trade");
     expect(html).toContain("Live midpoint prices from Hyperliquid");
-    expect(html).toContain("$248K 24h volume");
+    expect(html).toContain('<div class="detail-volume"><span>24h volume</span><strong>$248K</strong></div>');
+    expect(html).not.toContain("$248K 24h volume");
     expect(html).toContain("Probability history");
     expect(html).toContain("Actual YES probability observations over the previous 24 hours");
     expect(mocks.alertForm).not.toHaveBeenCalled();
