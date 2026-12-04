@@ -5,16 +5,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   getAuthContext: vi.fn(),
   getMarketsWithFallback: vi.fn(),
+  getMarketsPresentationSnapshot: vi.fn(),
   alertForm: vi.fn(({ telegramConnected }: { telegramConnected: boolean }) =>
     createElement("div", {
       "data-testid": "alert-form",
       "data-telegram-connected": String(telegramConnected),
     }),
   ),
-  productShell: vi.fn(({ authenticated, current, children }: { authenticated?: boolean; current?: string; children?: unknown }) =>
+  productShell: vi.fn(({ authenticated, current, marketDataStatus, children }: { authenticated?: boolean; current?: string; marketDataStatus?: { source: string; fetchedAt: string }; children?: unknown }) =>
     createElement("div", {
       "data-authenticated": String(Boolean(authenticated)),
       "data-current": current,
+      "data-market-source": marketDataStatus?.source,
     }, children as never),
   ),
 }));
@@ -22,6 +24,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/lib/auth", () => ({ getAuthContext: mocks.getAuthContext }));
 vi.mock("@/lib/hyperliquid/client", () => ({
   getMarketsWithFallback: mocks.getMarketsWithFallback,
+}));
+vi.mock("@/lib/markets-data", () => ({
+  getMarketsPresentationSnapshot: mocks.getMarketsPresentationSnapshot,
 }));
 vi.mock("@/components/alert-form", () => ({ AlertForm: mocks.alertForm }));
 vi.mock("@/components/product-shell", () => ({
@@ -40,12 +45,38 @@ const market = {
   yesPrice: 0.6,
   noPrice: 0.4,
   closesAt: null,
+  category: "Crypto" as const,
+  venue: "out",
+  protocolNative: false,
+  volume24hUsd: 248_000,
 };
+
+const fetchedAt = "2026-12-03T18:00:00.000Z";
+const movement = {
+  deltaPoints: 8.4,
+  direction: "up" as const,
+  currentObservedAt: fetchedAt,
+  historicalObservedAt: "2026-12-02T18:00:00.000Z",
+};
+const history = Array.from({ length: 25 }, (_, index) => [Date.parse("2026-12-02T18:00:00.000Z") + index * 3_600_000, 0.516 + index * 0.0035] as const);
+
+function presentationSnapshot(overrides: Record<string, unknown> = {}) {
+  return {
+    markets: [market],
+    source: "live",
+    fetchedAt,
+    volume24hUsd: 248_000,
+    movement24hByMarket: { [market.id]: movement },
+    sparkline24hByMarket: { [market.id]: history },
+    ...overrides,
+  };
+}
 
 describe("public market alert handoff", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getMarketsWithFallback.mockResolvedValue({ markets: [market] });
+    mocks.getMarketsPresentationSnapshot.mockResolvedValue(presentationSnapshot());
   });
 
   it("uses the market title and default social image in share metadata", async () => {
@@ -77,15 +108,20 @@ describe("public market alert handoff", () => {
     expect(html).not.toContain('data-testid="alert-form"');
     expect(html).toContain('data-authenticated="false"');
     expect(html).toContain('data-current="markets"');
+    expect(html).toContain('data-market-source="live"');
     expect(html).not.toContain("Trade on Hyperliquid");
     expect(html).not.toContain("app.hyperliquid.xyz/trade");
     expect(html).toContain("Live midpoint prices from Hyperliquid");
+    expect(html).toContain("$248K 24h volume");
+    expect(html).toContain("Probability history");
+    expect(html).toContain("Actual YES probability observations over the previous 24 hours");
     expect(mocks.alertForm).not.toHaveBeenCalled();
   });
 
   it("does not render a trade action for partially mapped markets", async () => {
     const unsupportedMarket = { ...market, id: "43", yesCoin: "#430", noCoin: "#999" };
     mocks.getMarketsWithFallback.mockResolvedValue({ markets: [unsupportedMarket] });
+    mocks.getMarketsPresentationSnapshot.mockResolvedValue(presentationSnapshot({ markets: [unsupportedMarket], movement24hByMarket: {}, sparkline24hByMarket: {} }));
     mocks.getAuthContext.mockResolvedValue({ viewer: null, profile: null });
 
     const page = await MarketDetailPage({ params: Promise.resolve({ id: unsupportedMarket.id }) });
@@ -99,6 +135,7 @@ describe("public market alert handoff", () => {
   it("does not render a trade control when neither side is valid", async () => {
     const unsupportedMarket = { ...market, id: "44", yesCoin: "#999", noCoin: "#998" };
     mocks.getMarketsWithFallback.mockResolvedValue({ markets: [unsupportedMarket] });
+    mocks.getMarketsPresentationSnapshot.mockResolvedValue(presentationSnapshot({ markets: [unsupportedMarket], movement24hByMarket: {}, sparkline24hByMarket: {} }));
     mocks.getAuthContext.mockResolvedValue({ viewer: null, profile: null });
 
     const page = await MarketDetailPage({ params: Promise.resolve({ id: unsupportedMarket.id }) });
@@ -128,5 +165,24 @@ describe("public market alert handoff", () => {
     expect(html).toContain('data-current="markets"');
     expect(html).not.toContain("Trade on Hyperliquid");
     expect(html).not.toContain("app.hyperliquid.xyz/trade");
+  });
+
+  it("shows an honest unavailable state instead of unsupported history controls", async () => {
+    mocks.getAuthContext.mockResolvedValue({ viewer: null, profile: null });
+    mocks.getMarketsPresentationSnapshot.mockResolvedValue(presentationSnapshot({
+      source: "stale",
+      movement24hByMarket: {},
+      sparkline24hByMarket: {},
+    }));
+
+    const page = await MarketDetailPage({ params: Promise.resolve({ id: market.id }) });
+    const html = renderToStaticMarkup(page);
+
+    expect(html).toContain("Historical data unavailable");
+    expect(html).toContain("Trustworthy 24-hour observations are not available");
+    expect(html).not.toContain("5m");
+    expect(html).not.toContain("7d");
+    expect(html).toContain("Last known midpoint prices from Hyperliquid");
+    expect(html).toContain('data-market-source="stale"');
   });
 });

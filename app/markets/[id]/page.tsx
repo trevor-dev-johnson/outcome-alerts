@@ -1,13 +1,17 @@
 import type { Metadata } from "next";
 import { cache } from "react";
 import Link from "next/link";
-import { ArrowLeft } from "lucide-react";
+import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BellRing } from "lucide-react";
 import { notFound } from "next/navigation";
 import { AlertForm } from "@/components/alert-form";
+import { MarketHistoryChart } from "@/components/market-history-chart";
 import { ProductShell } from "@/components/product-shell";
 import { formatProbability } from "@/lib/format";
 import { getAuthContext } from "@/lib/auth";
 import { getMarketsWithFallback } from "@/lib/hyperliquid/client";
+import { formatVenueLabel } from "@/lib/market-discovery";
+import { describeMarketMovement24h, formatMarketMovement24h } from "@/lib/market-movements";
+import { getMarketsPresentationSnapshot } from "@/lib/markets-data";
 import { DEFAULT_SOCIAL_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +20,18 @@ const getMarket = cache(async (id: string) => {
   const { markets } = await getMarketsWithFallback();
   return markets.find((item) => item.id === id) ?? null;
 });
+
+const getPresentationSnapshot = cache(getMarketsPresentationSnapshot);
+
+function formatVolume24hUsd(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value) || value < 0) return "Unavailable";
+  return new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
 
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
   const { id } = await params;
@@ -51,29 +67,58 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 export default async function MarketDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [market, { viewer, profile }] = await Promise.all([
-    getMarket(id),
+  const [snapshot, { viewer, profile }] = await Promise.all([
+    getPresentationSnapshot(),
     getAuthContext(),
   ]);
+  const market = snapshot.markets.find((item) => item.id === id) ?? null;
   if (!market) notFound();
   const alertConfigurationPath = `/markets/${market.id}#alert-configuration`;
   const loginHref = `/login?next=${encodeURIComponent(alertConfigurationPath)}`;
+  const movement = snapshot.source === "live" ? snapshot.movement24hByMarket[market.id] : undefined;
+  const series = movement ? snapshot.sparkline24hByMarket[market.id] : undefined;
+  const MovementIcon = movement?.direction === "up"
+    ? ArrowUpRight
+    : movement?.direction === "down"
+      ? ArrowDownRight
+      : ArrowRight;
+  const marketType = market.protocolNative
+    ? "Protocol native"
+    : market.venue
+      ? formatVenueLabel(market.venue)
+      : "Venue unavailable";
+  const probabilityLabel = snapshot.source === "live" ? "YES probability" : "Last known YES probability";
 
-  return <ProductShell authenticated={Boolean(viewer)} current="markets">
-    <main className="app-main" id="main"><div className="shell">
+  return <ProductShell
+    authenticated={Boolean(viewer)}
+    current="markets"
+    marketDataStatus={{ source: snapshot.source, fetchedAt: snapshot.fetchedAt }}
+  >
+    <main className="app-main detail-main" id="main"><div className="detail-shell">
       <Link href="/markets" className="detail-back"><ArrowLeft size={15} /> Back to markets</Link>
-      <header className="lab-detail-title"><p>{market.category ?? "HIP-4"} · Market #{market.id}</p><h1>{market.name}</h1></header>
+      <header className="lab-detail-title">
+        <p>{market.category ?? "HIP-4"} · {marketType}</p>
+        <h1>{market.name}</h1>
+        <span>{formatVolume24hUsd(market.volume24hUsd)} 24h volume</span>
+      </header>
       <div className="lab-detail-grid"><div className="lab-detail-main">
-        <section className="lab-detail-overview"><p>YES probability</p><strong>{formatProbability(market.yesPrice)}</strong><span>Current production midpoint</span>
-          <div className="history-unavailable" role="status"><p>Price history</p><h2>Historical data unavailable</h2><p>Production does not provide trustworthy historical probabilities for this market, so no chart is shown.</p></div>
+        <section className="lab-detail-overview">
+          <div className="detail-probability-summary">
+            <div><p>{probabilityLabel}</p><div className="detail-probability-value"><strong>{formatProbability(market.yesPrice)}</strong>{movement && <span className={`detail-movement detail-movement-${movement.direction}`} aria-label={describeMarketMovement24h(movement)}><MovementIcon size={16} aria-hidden="true" />{formatMarketMovement24h(movement).replace(/^24h /, "")}</span>}</div></div>
+            <div className="detail-volume"><span>24h volume</span><strong>{formatVolume24hUsd(market.volume24hUsd)}</strong></div>
+          </div>
+          {series && movement ? <div className="detail-history">
+            <div className="detail-history-head"><div><h2>Probability history</h2><p>Actual YES observations</p></div><span>24h</span></div>
+            <MarketHistoryChart series={series} movement={movement} />
+          </div> : <div className="history-unavailable" role="status"><p>24h probability history</p><h2>Historical data unavailable</h2><p>Trustworthy 24-hour observations are not available for this market, so no chart is shown.</p></div>}
         </section>
         <div className="lab-outcome-prices" aria-label={`Current probabilities for ${market.name}`}><div><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div><div><span>NO</span><strong>{formatProbability(market.noPrice)}</strong></div></div>
-        <p className="detail-meta">Live midpoint prices from Hyperliquid. Outcome prices are displayed as implied probabilities.</p>
+        <p className="detail-meta">{snapshot.source === "live" ? "Live" : "Last known"} midpoint prices from Hyperliquid. Outcome prices are displayed as implied probabilities.</p>
       </div>{viewer
         ? <AlertForm market={market} telegramConnected={Boolean(profile?.telegram_chat_id)} />
         : <aside className="form-panel alert-form-panel" id="alert-configuration">
-            <div className="alert-panel-title"><span>New probability alert</span><h2>Monitor this market</h2></div>
-            <p className="muted">Sign in to choose a probability crossing and receive the alert through Telegram.</p>
+            <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2>Monitor this market</h2></div>
+            <p className="alert-panel-copy">Sign in to choose a probability crossing and receive the alert through Telegram.</p>
             <Link className="btn btn-primary" href={loginHref}>Sign in to create alert</Link>
           </aside>}
       </div>
