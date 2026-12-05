@@ -878,31 +878,31 @@ a { color: inherit; text-decoration: none; }
 .alerts-control-divider { margin-top:1px; border-top:1px solid var(--border); }
 .alerts-result-summary { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-top:18px; color:var(--text-muted); font-size:12px; }
 .alert-list { grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:12px; }
-.alert-card { display:flex; min-width:0; flex-direction:column; padding:20px; border-color:var(--border); border-radius:12px; background:color-mix(in srgb,var(--surface) 40%,transparent); }
+.alert-card { display:flex; height:100%; min-width:0; flex-direction:column; padding:18px; border-color:var(--border); border-radius:12px; background:color-mix(in srgb,var(--surface) 40%,transparent); }
 .alert-card:hover { border-color:var(--text-muted); background:var(--surface); }
 .alert-card-head { gap:16px; }
 .alert-card-market { min-width:0; }
-.alert-card-meta { color:var(--text-muted); font-size:12px; line-height:18px; }
-.alert-card h2 { margin:7px 0 0; font-size:15px; font-weight:550; line-height:1.55; text-wrap:balance; }
+.alert-card-meta { margin-top:6px; color:var(--text-muted); font-size:12px; line-height:18px; }
+.alert-card h2 { margin:0; font-size:16px; font-weight:600; line-height:1.4; text-wrap:balance; }
 .alert-card h2 a:hover { color:var(--accent); }
 .alert-status { display:inline-flex; min-height:32px; flex:none; align-items:center; gap:6px; padding:0 10px; border:1px solid var(--border); border-radius:6px; font-size:12px; text-transform:capitalize; }
 .alert-status-active { color:var(--positive); }
 .alert-status-triggered { color:var(--color-lab-info); }
 .alert-status-disabled { color:var(--text-muted); }
-.alert-condition { display:flex; align-items:center; gap:8px; margin-top:16px; color:var(--text-secondary); font-size:12px; }
+.alert-condition { display:flex; align-items:center; gap:8px; margin-top:12px; color:var(--text-secondary); font-size:12px; }
 .alert-condition > svg { color:var(--text-muted); }
 .alert-outcome { padding:5px 8px; border-radius:6px; font-size:12px; font-weight:600; }
 .alert-outcome-yes { background:color-mix(in srgb,var(--positive) 10%,transparent); color:var(--positive); }
 .alert-outcome-no { background:color-mix(in srgb,var(--negative) 10%,transparent); color:var(--negative); }
-.alert-probabilities { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:22px; }
+.alert-probabilities { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-top:18px; }
 .alert-probabilities > div:last-child { text-align:right; }
 .alert-probabilities span { display:block; color:var(--text-muted); font-size:12px; }
 .alert-probabilities strong { display:block; margin-top:5px; font-size:30px; font-weight:600; letter-spacing:-.025em; line-height:1.1; font-variant-numeric:tabular-nums; }
 .alert-probabilities > div:last-child strong { color:var(--text-secondary); }
-.alert-state-note { display:flex; min-height:40px; align-items:center; gap:8px; margin-top:18px; padding:10px 12px; border-radius:8px; background:color-mix(in srgb,var(--surface-raised) 40%,transparent); color:var(--text-secondary); font-size:12px; line-height:1.45; }
+.alert-state-note { display:flex; min-height:40px; align-items:center; gap:8px; margin-top:14px; padding:9px 12px; border-radius:8px; background:color-mix(in srgb,var(--surface-raised) 40%,transparent); color:var(--text-secondary); font-size:12px; line-height:1.4; }
 .alert-state-note-triggered { background:color-mix(in srgb,var(--color-lab-info) 5%,transparent); color:var(--color-lab-info); }
-.alert-card-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:auto; padding-top:18px; border-top:1px solid var(--border); }
-.alert-state-note + .alert-card-footer { margin-top:18px; }
+.alert-card-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; margin-top:auto; padding-top:14px; border-top:1px solid var(--border); }
+.alert-state-note + .alert-card-footer { margin-top:auto; }
 .alert-card-footer > span { display:flex; align-items:center; gap:6px; color:var(--text-muted); font-size:11px; }
 .alert-card-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:4px; }
 .alert-action { display:inline-flex; min-height:44px; align-items:center; gap:7px; padding:0 10px; border:0; border-radius:6px; background:transparent; color:var(--text-muted); font:inherit; font-size:12px; cursor:pointer; }

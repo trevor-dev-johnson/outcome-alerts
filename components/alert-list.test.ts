@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { AlertList, getAlertDisplayProbability, getAlertDistance, type AlertMarketContextByAlert } from "./alert-list";
+import { AlertList, getAlertDisplayProbability, getAlertDistance, getAlertTargetPosition, type AlertMarketContextByAlert } from "./alert-list";
 import type { Alert } from "@/lib/types";
 
 function makeAlert(overrides: Partial<Alert> = {}): Alert {
@@ -37,8 +37,10 @@ describe("AlertList", () => {
     expect(html).toContain("Crosses above 70.0%");
     expect(html).toContain("Current probability");
     expect(html).toContain("66.0%");
-    expect(html).toContain("4.0 pp from target");
-    expect(html).toContain("Disable alert");
+    expect(html).toContain("4.0 pp below target · Monitoring for crossing.");
+    expect(html).toContain('aria-label="Disable alert for Will Boston beat New York?"');
+    expect(html).toContain(">Disable</button>");
+    expect(html.match(/Created /g)).toHaveLength(1);
     expect(html).toContain("Delete");
   });
 
@@ -60,6 +62,19 @@ describe("AlertList", () => {
     expect(getAlertDistance(alert)).toBeNull();
     expect(getAlertDisplayProbability(alert, { category: null, venue: null, currentProbability: 0, source: "live" }).value).toBe(0);
     expect(getAlertDistance(alert, { category: null, venue: null, currentProbability: 0, source: "live" })).toBe(0.7);
+  });
+
+  it("describes the observed side of the target without implying a trigger", () => {
+    const alert = makeAlert({ last_observed_price: 0.714 });
+    const html = renderToStaticMarkup(createElement(AlertList, { alerts: [alert] }));
+    const position = getAlertTargetPosition(alert);
+
+    expect(getAlertDistance(alert)).toBeCloseTo(0.014);
+    expect(position?.distance).toBeCloseTo(0.014);
+    expect(position?.direction).toBe("above");
+    expect(html).toContain("1.4 pp above target · Monitoring for crossing.");
+    expect(html).not.toContain("Target reached");
+    expect(html).not.toContain("Triggered");
   });
 
   it("does not present preview fallback prices as genuine current data", () => {
