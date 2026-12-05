@@ -1,25 +1,105 @@
+"use client";
+
 import Link from "next/link";
-import { ArrowUpRight, RotateCcw, Trash2 } from "lucide-react";
+import { useFormStatus } from "react-dom";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Bell,
+  BellOff,
+  CheckCircle2,
+  Clock,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 import { formatProbability, formatRelativeTime } from "@/lib/format";
-import type { Alert } from "@/lib/types";
+import type { Alert, MarketSource } from "@/lib/types";
 import { deleteAlert, disableAlert, enableAlert, rearmAlert } from "@/app/(app)/alerts/actions";
 
-export function AlertList({ alerts }: { alerts: Alert[] }) {
-  if (!alerts.length) return <div className="empty"><p>No alerts in this view.</p><Link href="/markets" className="btn btn-quiet">Browse markets <ArrowUpRight size={14} aria-hidden="true" /></Link></div>;
-  return <div className="alert-list">{alerts.map((alert) => <article className="alert-card" key={alert.id}>
+export type AlertMarketContext = {
+  category: string | null;
+  venue: string | null;
+  currentProbability: number | null;
+  source: MarketSource;
+};
+
+export type AlertMarketContextByAlert = Record<string, AlertMarketContext>;
+
+export function getAlertDisplayProbability(alert: Alert, context?: AlertMarketContext) {
+  if (context && context.source !== "preview" && context.currentProbability != null) {
+    return {
+      label: context.source === "live" ? "Current probability" : "Last known probability",
+      value: context.currentProbability,
+    };
+  }
+  return {
+    label: alert.status === "triggered" && alert.triggered_at ? "Triggered at" : "Last observed",
+    value: alert.last_observed_price,
+  };
+}
+
+export function getAlertDistance(alert: Alert, context?: AlertMarketContext) {
+  const current = getAlertDisplayProbability(alert, context).value;
+  if (current == null || !Number.isFinite(current)) return null;
+  return Math.max(0, alert.operator === "above" ? alert.threshold - current : current - alert.threshold);
+}
+
+function AlertActionButton({ children, danger = false }: { children: React.ReactNode; danger?: boolean }) {
+  const { pending } = useFormStatus();
+  return <button className={`alert-action${danger ? " alert-action-danger" : ""}`} disabled={pending} aria-disabled={pending}>
+    {pending ? "Working…" : children}
+  </button>;
+}
+
+function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketContext }) {
+  const probability = getAlertDisplayProbability(alert, context);
+  const distance = getAlertDistance(alert, context);
+  const StatusIcon = alert.status === "active" ? Bell : alert.status === "triggered" ? CheckCircle2 : BellOff;
+  const DirectionIcon = alert.operator === "above" ? ArrowUpRight : ArrowDownRight;
+  const metadata = [context?.category, context?.venue].filter(Boolean).join(" · ");
+
+  return <article className={`alert-card alert-card-${alert.status}`}>
     <header className="alert-card-head">
-      <div><div className="market-meta"><span>Market #{alert.market_id}</span><span>Created {formatRelativeTime(alert.created_at)}</span></div><div className="market-title">{alert.market_name}</div></div>
-      <span className={`status status-${alert.status}`}>{alert.status}</span>
+      <div className="alert-card-market">
+        <div className="alert-card-meta">{metadata || `Created ${formatRelativeTime(alert.created_at)}`}</div>
+        <h2><Link href={`/markets/${alert.market_id}`}>{alert.market_name}</Link></h2>
+      </div>
+      <span className={`alert-status alert-status-${alert.status}`}><StatusIcon size={13} aria-hidden="true" />{alert.status}</span>
     </header>
-    <div className="alert-card-details">
-      <div><span className="eyebrow">Crossing</span><strong className="alert-rule"><span className={alert.outcome === "YES" ? "signal" : ""}>{alert.outcome}</span> {alert.operator} {formatProbability(alert.threshold)}</strong></div>
-      <div><span className="eyebrow">Last observed</span><strong className="alert-observed">{alert.last_observed_price != null ? formatProbability(alert.last_observed_price) : "Not observed yet"}</strong></div>
+
+    <div className="alert-condition" aria-label={`${alert.outcome} probability crosses ${alert.operator} ${formatProbability(alert.threshold)}`}>
+      <span className={`alert-outcome alert-outcome-${alert.outcome.toLowerCase()}`}>{alert.outcome}</span>
+      <DirectionIcon size={15} aria-hidden="true" />
+      <span>Crosses {alert.operator} {formatProbability(alert.threshold)}</span>
     </div>
-    <footer className="row-actions" aria-label={`Manage alert for ${alert.market_name}`}>
-      {alert.status === "active" && <form action={disableAlert}><input type="hidden" name="id" value={alert.id}/><button className="btn btn-quiet">Disable</button></form>}
-      {alert.status === "disabled" && <form action={enableAlert}><input type="hidden" name="id" value={alert.id}/><button className="btn btn-quiet">Enable</button></form>}
-      {alert.status === "triggered" && <form action={rearmAlert}><input type="hidden" name="id" value={alert.id}/><button className="btn btn-quiet"><RotateCcw size={13} aria-hidden="true"/> Re-arm</button></form>}
-      <form action={deleteAlert}><input type="hidden" name="id" value={alert.id}/><button className="btn btn-quiet btn-danger"><Trash2 size={14} aria-hidden="true"/> Delete</button></form>
+
+    <div className="alert-probabilities">
+      <div><span>{probability.label}</span><strong>{formatProbability(probability.value)}</strong></div>
+      <div><span>Target</span><strong>{formatProbability(alert.threshold)}</strong></div>
+    </div>
+
+    {alert.status === "active" && <div className="alert-state-note">
+      {distance == null
+        ? "Probability unavailable. This alert remains active."
+        : distance === 0
+          ? "Target reached. Waiting for the crossing evaluation."
+          : `${(distance * 100).toFixed(1)} pp from target`}
+    </div>}
+    {alert.status === "triggered" && <div className="alert-state-note alert-state-note-triggered"><CheckCircle2 size={15} aria-hidden="true" />Triggered {formatRelativeTime(alert.triggered_at)}</div>}
+    {alert.status === "disabled" && <div className="alert-state-note">Not monitoring this market.</div>}
+
+    <footer className="alert-card-footer">
+      <span><Clock size={13} aria-hidden="true" />Created {formatRelativeTime(alert.created_at)}</span>
+      <div className="alert-card-actions" aria-label={`Manage alert for ${alert.market_name}`}>
+        {alert.status === "active" && <form action={disableAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton><BellOff size={14} aria-hidden="true" />Disable alert</AlertActionButton></form>}
+        {alert.status === "disabled" && <form action={enableAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton><Bell size={14} aria-hidden="true" />Enable alert</AlertActionButton></form>}
+        {alert.status === "triggered" && <form action={rearmAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton><RotateCcw size={14} aria-hidden="true" />Re-arm</AlertActionButton></form>}
+        <form action={deleteAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton danger><Trash2 size={14} aria-hidden="true" />Delete</AlertActionButton></form>
+      </div>
     </footer>
-  </article>)}</div>;
+  </article>;
+}
+
+export function AlertList({ alerts, marketContext = {} }: { alerts: Alert[]; marketContext?: AlertMarketContextByAlert }) {
+  return <div className="alert-list">{alerts.map((alert) => <AlertCard key={alert.id} alert={alert} context={marketContext[alert.id]} />)}</div>;
 }
