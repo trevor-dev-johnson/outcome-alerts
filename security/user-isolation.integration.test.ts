@@ -177,7 +177,8 @@ describeIsolation("two-user Supabase isolation", () => {
     ]);
     expect(settingsA).toContain(emailA);
     expect(alertsA).toContain(markerA);
-    expect(radarPageA).toContain("NBA markets");
+    expect(radarPageA).toContain("Coming Soon");
+    expect(radarPageA).not.toContain(radarA);
 
     const headersB = { cookie: await cookieHeader(sessionB) };
     const [settingsB, alertsB, radarPageB] = await Promise.all([
@@ -188,7 +189,8 @@ describeIsolation("two-user Supabase isolation", () => {
     expect(settingsB).toContain(emailB);
     expect(settingsB).not.toContain(emailA);
     expect(alertsB).not.toContain(markerA);
-    expect(radarPageB).not.toContain("NBA markets");
+    expect(radarPageB).toContain("Coming Soon");
+    expect(radarPageB).not.toContain(radarA);
   }, 20_000);
 
   it("prevents User A from reading or mutating User B's alert", async () => {
