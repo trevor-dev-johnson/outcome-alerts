@@ -10,10 +10,8 @@ export type MarketsPresentationSnapshot = MarketSnapshot & {
 };
 
 export async function getMarketsPresentationSnapshot(): Promise<MarketsPresentationSnapshot> {
-  const [marketSnapshot, moversSnapshot] = await Promise.all([
-    getMarketsWithFallback(),
-    getMoversSnapshot("24h"),
-  ]);
+  const marketSnapshot = await getMarketsWithFallback();
+  const moversSnapshot = await getMoversSnapshot("24h", Date.now(), marketSnapshot);
 
   const movement24hByMarket = deriveMarketMovements24h(marketSnapshot, moversSnapshot);
 

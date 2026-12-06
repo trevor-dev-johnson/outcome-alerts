@@ -46,7 +46,12 @@ export function deriveMarketMovements24h(
   marketSnapshot: MarketSnapshot,
   moversSnapshot: MoversSnapshot,
 ): MarketMovement24hByMarket {
-  if (marketSnapshot.source !== "live" || moversSnapshot.state !== "live" || moversSnapshot.window !== "24h") {
+  if (
+    marketSnapshot.source !== "live" ||
+    moversSnapshot.state !== "live" ||
+    moversSnapshot.window !== "24h" ||
+    moversSnapshot.fetchedAt !== marketSnapshot.fetchedAt
+  ) {
     return {};
   }
 
@@ -64,7 +69,7 @@ export function deriveMarketMovements24h(
 
     const market = marketsById.get(mover.marketId);
     const currentProbability = finiteProbability(market?.yesPrice);
-    if (currentProbability == null) continue;
+    if (currentProbability == null || mover.currentObservedAt !== marketSnapshot.fetchedAt) continue;
 
     const movement = movementFromMover(mover, currentProbability, marketSnapshot.fetchedAt);
     if (movement) movements[mover.marketId] = movement;

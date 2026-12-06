@@ -8,19 +8,37 @@ export type QualifiedMarketUpdate = {
   continuous: boolean;
 };
 
+export const MARKET_CATALOG_REFRESH_MS = 60_000;
+
 export class QualifiedMarketPipeline {
   private markets = new Map<string, Market>();
   private marketIdByCoin = new Map<string, string>();
   private quotes = new Map<string, BookQuote>();
   private lastQualifiedAt = new Map<string, number>();
+  private lastCatalogRefreshAt: number | null = null;
+  private catalogRefreshInFlight: Promise<Set<string>> | null = null;
 
   constructor(
     private readonly loadCatalog: () => Promise<Market[]> = fetchMarketCatalog,
     private readonly now: () => number = Date.now,
   ) {}
 
-  async refreshCatalog() {
-    const catalog = await this.loadCatalog();
+  refreshCatalog() {
+    const now = this.now();
+    if (
+      this.lastCatalogRefreshAt != null &&
+      now - this.lastCatalogRefreshAt >= 0 &&
+      now - this.lastCatalogRefreshAt < MARKET_CATALOG_REFRESH_MS
+    ) return Promise.resolve(this.coins());
+    if (!this.catalogRefreshInFlight) {
+      this.catalogRefreshInFlight = this.loadCatalog()
+        .then((catalog) => this.installCatalog(catalog, now))
+        .finally(() => { this.catalogRefreshInFlight = null; });
+    }
+    return this.catalogRefreshInFlight;
+  }
+
+  private installCatalog(catalog: Market[], refreshedAt: number) {
     const markets = new Map<string, Market>();
     const marketIdByCoin = new Map<string, string>();
     for (const market of catalog) {
@@ -34,6 +52,7 @@ export class QualifiedMarketPipeline {
     this.marketIdByCoin = marketIdByCoin;
     for (const coin of this.quotes.keys()) if (!marketIdByCoin.has(coin)) this.quotes.delete(coin);
     for (const marketId of this.lastQualifiedAt.keys()) if (!markets.has(marketId)) this.lastQualifiedAt.delete(marketId);
+    this.lastCatalogRefreshAt = refreshedAt;
     return this.coins();
   }
 

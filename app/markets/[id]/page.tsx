@@ -12,6 +12,7 @@ import { getMarketsWithFallback } from "@/lib/hyperliquid/client";
 import { formatVenueLabel } from "@/lib/market-discovery";
 import { describeMarketMovement24h, formatMarketMovement24h } from "@/lib/market-movements";
 import { getMarketsPresentationSnapshot } from "@/lib/markets-data";
+import { getMarketHistorySeries } from "@/lib/market-history-data";
 import { DEFAULT_SOCIAL_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
@@ -76,7 +77,10 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
   const alertConfigurationPath = `/markets/${market.id}#alert-configuration`;
   const loginHref = `/login?next=${encodeURIComponent(alertConfigurationPath)}`;
   const movement = snapshot.source === "live" ? snapshot.movement24hByMarket[market.id] : undefined;
-  const series = movement ? snapshot.sparkline24hByMarket[market.id] : undefined;
+  const series = movement
+    ? await getMarketHistorySeries(market.id, snapshot.fetchedAt)
+      ?? snapshot.sparkline24hByMarket[market.id]
+    : undefined;
   const MovementIcon = movement?.direction === "up"
     ? ArrowUpRight
     : movement?.direction === "down"

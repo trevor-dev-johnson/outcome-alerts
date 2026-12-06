@@ -1,6 +1,7 @@
 import type { Market } from "@/lib/types";
+import { QUALIFIED_BOOK_MAX_AGE_MS } from "@/lib/freshness";
 
-export const MAX_BOOK_AGE_MS = 15_000;
+export const MAX_BOOK_AGE_MS = QUALIFIED_BOOK_MAX_AGE_MS;
 export const MAX_ABSOLUTE_SPREAD = 0.10;
 export const MAX_COMPLEMENT_DIVERGENCE = 0.05;
 export const MAX_FUTURE_SKEW_MS = 2_000;

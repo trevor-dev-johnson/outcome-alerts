@@ -1,96 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const cacheState = vi.hoisted(() => ({
-  options: null as null | { revalidate: number; tags: string[] },
-  keys: [] as string[],
-  returnStaleOnExpiry: false,
-  reads: 0,
-}));
-
-vi.mock("next/cache", () => ({
-  unstable_cache: (
-    loader: () => Promise<unknown>,
-    keys: string[],
-    options: { revalidate: number; tags: string[] },
-  ) => {
-    cacheState.options = options;
-    cacheState.keys = keys;
-    let cached: unknown;
-    let expiresAt = 0;
-    let inFlight: Promise<unknown> | null = null;
-    return async () => {
-      cacheState.reads += 1;
-      if (cached !== undefined && Date.now() <= expiresAt) {
-        return cached;
-      }
-      if (cached !== undefined && cacheState.returnStaleOnExpiry) {
-        if (!inFlight) {
-          inFlight = loader()
-            .then((value) => {
-              cached = value;
-              expiresAt = Date.now() + options.revalidate * 1_000;
-              return value;
-            })
-            .finally(() => { inFlight = null; });
-        }
-        return cached;
-      }
-      if (!inFlight) {
-        inFlight = loader()
-          .then((value) => {
-            cached = value;
-            expiresAt = Date.now() + options.revalidate * 1_000;
-            return value;
-          })
-          .finally(() => { inFlight = null; });
-      }
-      return inFlight;
-    };
-  },
-}));
+const publicState = vi.hoisted(() => ({ rpc: vi.fn() }));
 
 vi.mock("@/lib/supabase/public", () => ({
-  createPublicClient: () => ({
-    rpc: async () => {
-      try {
-        const [metadataResponse, midsResponse] = await Promise.all([
-          fetch("https://api.hyperliquid.xyz/info", { method: "POST", body: JSON.stringify({ type: "outcomeMeta" }) }),
-          fetch("https://api.hyperliquid.xyz/info", { method: "POST", body: JSON.stringify({ type: "allMids" }) }),
-        ]);
-        if (!metadataResponse.ok || !midsResponse.ok) return { data: null, error: new Error("snapshot unavailable") };
-        const responseMetadata = await metadataResponse.json() as typeof metadata;
-        const responseMids = await midsResponse.json() as Record<string, string>;
-        const outcome = responseMetadata.outcomes.find((item) => item.status !== "resolved");
-        if (!outcome) return { data: [], error: null };
-        const id = String(outcome.outcome);
-        const yes = Number(responseMids[`#${id}0`]);
-        const no = Number(responseMids[`#${id}1`]);
-        const now = new Date(Date.now()).toISOString();
-        return { data: [{
-          snapshot_observed_at: now,
-          market_id: id,
-          market_name: "Will HYPE touch $100 by Oct 1, 2026?",
-          yes_coin: `#${id}0`,
-          no_coin: `#${id}1`,
-          category: "Crypto",
-          venue: null,
-          protocol_native: false,
-          closes_at: null,
-          yes_probability: yes,
-          no_probability: no,
-          price_observed_at: now,
-          provenance: "hyperliquid-bbo-dual",
-          yes_best_bid: yes - 0.01,
-          yes_best_ask: yes + 0.01,
-          no_best_bid: no - 0.01,
-          no_best_ask: no + 0.01,
-          max_spread: 0.02,
-        }], error: null };
-      } catch (error) {
-        return { data: null, error };
-      }
-    },
-  }),
+  createPublicClient: () => ({ rpc: publicState.rpc }),
 }));
 
 const metadata = {
@@ -129,46 +42,67 @@ async function importClient() {
   return import("./client");
 }
 
+function qualifiedRows(overrides: Record<string, unknown> = {}) {
+  const now = new Date(Date.now()).toISOString();
+  return [{
+    snapshot_observed_at: now,
+    snapshot_market_count: 1,
+    market_id: "1209",
+    market_name: "Will HYPE touch $100 by Oct 1, 2026?",
+    yes_coin: "#12090",
+    no_coin: "#12091",
+    category: "Crypto",
+    venue: null,
+    protocol_native: false,
+    closes_at: null,
+    yes_probability: 0.34,
+    no_probability: 0.66,
+    price_observed_at: now,
+    provenance: "hyperliquid-bbo-dual",
+    yes_best_bid: 0.33,
+    yes_best_ask: 0.35,
+    no_best_bid: 0.65,
+    no_best_ask: 0.67,
+    max_spread: 0.02,
+    ...overrides,
+  }];
+}
+
 describe("public HIP-4 market snapshot cache", () => {
   beforeEach(() => {
     vi.resetModules();
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-24T12:00:00.000Z"));
-    cacheState.options = null;
-    cacheState.keys = [];
-    cacheState.returnStaleOnExpiry = false;
-    cacheState.reads = 0;
+    publicState.rpc.mockReset();
+    publicState.rpc.mockImplementation(async () => ({ data: qualifiedRows(), error: null }));
     vi.stubGlobal("fetch", successfulFetch());
     vi.spyOn(console, "info").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);
   });
 
-  it("reuses one public snapshot for five seconds", async () => {
-    const { getMarketsWithFallback, MARKET_CACHE_SECONDS } = await importClient();
+  it("coalesces sequential reads for one second without extending source freshness", async () => {
+    const { getMarketsWithFallback, MARKET_READ_COALESCE_MS } = await importClient();
 
     const first = await getMarketsWithFallback();
-    vi.advanceTimersByTime(4_999);
+    vi.advanceTimersByTime(999);
     const second = await getMarketsWithFallback();
 
     expect(first).toEqual(second);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(publicState.rpc).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(first.volume24hUsd).toBe(100);
     expect(first.markets[0].volume24hUsd).toBe(100);
-    expect(MARKET_CACHE_SECONDS).toBe(5);
-    expect(cacheState.options).toEqual({
-      revalidate: 5,
-      tags: ["public-hip4-markets"],
-    });
-    expect(cacheState.keys).toEqual(["public-hip4-market-snapshot-v5"]);
+    expect(MARKET_READ_COALESCE_MS).toBe(1_000);
   });
 
   it("refreshes the snapshot after expiry", async () => {
     const { getMarketsWithFallback } = await importClient();
     const first = await getMarketsWithFallback();
-    vi.advanceTimersByTime(5_001);
+    vi.advanceTimersByTime(1_001);
     const second = await getMarketsWithFallback();
 
-    expect(fetch).toHaveBeenCalledTimes(6);
+    expect(publicState.rpc).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(Date.parse(second.fetchedAt)).toBeGreaterThan(Date.parse(first.fetchedAt));
   });
 
@@ -180,49 +114,38 @@ describe("public HIP-4 market snapshot cache", () => {
       getMarketsWithFallback(),
     ]);
 
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(publicState.rpc).toHaveBeenCalledTimes(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
     expect(results.every((result) => result.source === "live")).toBe(true);
   });
 
-  it("keeps refresh scheduling at five seconds while a 10-30 second snapshot remains usable", async () => {
+  it("revalidates after coalescing while preserving the 60-second source limit", async () => {
     const { getMarketsWithFallback, MARKET_SNAPSHOT_MAX_AGE_MS } = await importClient();
     const live = await getMarketsWithFallback();
     expect(live.source).toBe("live");
 
-    vi.advanceTimersByTime(5_001);
-    cacheState.returnStaleOnExpiry = true;
+    vi.advanceTimersByTime(1_001);
     const usable = await getMarketsWithFallback();
     expect(usable.source).toBe("live");
-    expect(usable.markets).toEqual(live.markets);
-    expect(cacheState.reads).toBe(2);
+    expect(Date.parse(usable.fetchedAt)).toBeGreaterThan(Date.parse(live.fetchedAt));
+    expect(publicState.rpc).toHaveBeenCalledTimes(2);
     expect(MARKET_SNAPSHOT_MAX_AGE_MS).toBe(60_000);
-
-    vi.advanceTimersByTime(10_001);
-    await getMarketsWithFallback();
-    expect(cacheState.reads).toBe(3);
   });
 
-  it("lets a background refresh replace an older but usable snapshot", async () => {
+  it("uses a newly qualified database value immediately after coalescing", async () => {
     const { getMarketsWithFallback } = await importClient();
     const first = await getMarketsWithFallback();
     expect(first.markets[0].yesPrice).toBe(0.34);
 
-    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { type: string };
-      const value = body.type === "outcomeMeta"
-        ? metadata
-        : body.type === "spotMetaAndAssetCtxs"
-          ? spotContexts
-          : { "#12090": "0.55", "#12091": "0.45" };
-      return new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
-    }));
-    vi.advanceTimersByTime(5_001);
-    cacheState.returnStaleOnExpiry = true;
-    const whileRefreshing = await getMarketsWithFallback();
-    expect(whileRefreshing.markets[0].yesPrice).toBe(0.34);
-    for (let pendingStep = 0; pendingStep < 12; pendingStep += 1) await Promise.resolve();
-
-    vi.advanceTimersByTime(10_001);
+    vi.advanceTimersByTime(1_001);
+    publicState.rpc.mockResolvedValue({ data: qualifiedRows({
+      yes_probability: 0.55,
+      no_probability: 0.45,
+      yes_best_bid: 0.54,
+      yes_best_ask: 0.56,
+      no_best_bid: 0.44,
+      no_best_ask: 0.46,
+    }), error: null });
     const refreshed = await getMarketsWithFallback();
     expect(refreshed.source).toBe("live");
     expect(refreshed.markets[0].yesPrice).toBe(0.55);
@@ -232,8 +155,8 @@ describe("public HIP-4 market snapshot cache", () => {
     const { isMarketSnapshotUsable } = await importClient();
     const now = Date.parse("2026-09-24T12:00:00.000Z");
 
-    expect(isMarketSnapshotUsable({ source: "stale", fetchedAt: "2026-09-24T11:59:50.000Z" }, now)).toBe(true);
-    expect(isMarketSnapshotUsable({ source: "stale", fetchedAt: "2026-09-24T11:59:30.000Z" }, now)).toBe(true);
+    expect(isMarketSnapshotUsable({ source: "stale", fetchedAt: "2026-09-24T11:59:50.000Z" }, now)).toBe(false);
+    expect(isMarketSnapshotUsable({ source: "live", fetchedAt: "2026-09-24T11:59:30.000Z" }, now)).toBe(true);
     expect(isMarketSnapshotUsable({ source: "live", fetchedAt: "2026-09-24T11:58:59.999Z" }, now)).toBe(false);
     expect(isMarketSnapshotUsable({ source: "live", fetchedAt: "not-a-date" }, now)).toBe(false);
     expect(isMarketSnapshotUsable({ source: "live", fetchedAt: "2026-09-24T12:00:00.001Z" }, now)).toBe(false);
@@ -245,7 +168,7 @@ describe("public HIP-4 market snapshot cache", () => {
     expect((await getMarketsWithFallback()).source).toBe("live");
 
     vi.advanceTimersByTime(60_001);
-    cacheState.returnStaleOnExpiry = true;
+    publicState.rpc.mockRejectedValue(new Error("database unavailable"));
     const stale = await getMarketsWithFallback();
     expect(stale.source).toBe("stale");
     expect(stale.markets[0]).toMatchObject({ yesPrice: null, noPrice: null, priceQuality: "unverified" });
@@ -255,14 +178,16 @@ describe("public HIP-4 market snapshot cache", () => {
     const { getMarketsWithFallback } = await importClient();
     expect((await getMarketsWithFallback()).source).toBe("live");
 
-    vi.advanceTimersByTime(5_001);
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("upstream unavailable", { status: 503 })));
+    vi.advanceTimersByTime(1_001);
+    publicState.rpc.mockRejectedValue(new Error("database unavailable"));
     const fallback = await getMarketsWithFallback();
 
-    expect(fallback.source).toBe("preview");
+    expect(fallback.source).toBe("stale");
+    expect(fallback.markets[0].yesPrice).toBeNull();
   });
 
   it("uses preview data when the initial upstream request fails", async () => {
+    publicState.rpc.mockRejectedValue(new Error("database unavailable"));
     vi.stubGlobal("fetch", vi.fn(async () => new Response("upstream unavailable", { status: 503 })));
     const { getMarketsWithFallback } = await importClient();
 
@@ -289,38 +214,71 @@ describe("public HIP-4 market snapshot cache", () => {
     expect(snapshot.markets[0].volume24hUsd).toBeUndefined();
   });
 
-  it("performs one bounded foreground refresh for a cold Movers request", async () => {
-    let calls = 0;
-    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      calls += 1;
-      if (calls <= 2) return new Response("upstream unavailable", { status: 503 });
-      const body = JSON.parse(String(init?.body)) as { type: string };
-      const value = body.type === "outcomeMeta" ? metadata : body.type === "spotMetaAndAssetCtxs" ? spotContexts : mids;
-      return new Response(JSON.stringify(value), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    }));
+  it("rejects incomplete and non-BBO database responses", async () => {
+    const { getMarketsWithFallback } = await importClient();
+    publicState.rpc.mockResolvedValueOnce({
+      data: qualifiedRows({ snapshot_market_count: 2 }),
+      error: null,
+    });
+    expect(await getMarketsWithFallback()).toMatchObject({ source: "preview" });
+
+    vi.resetModules();
+    publicState.rpc.mockReset();
+    publicState.rpc.mockResolvedValue({
+      data: qualifiedRows({ provenance: "legacy-unverified" }),
+      error: null,
+    });
+    const reloaded = await importClient();
+    expect(await reloaded.getMarketsWithFallback()).toMatchObject({ source: "preview" });
+  });
+
+  it("re-runs BBO qualification instead of trusting cached probability fields", async () => {
+    publicState.rpc.mockResolvedValue({
+      data: qualifiedRows({ yes_probability: 0.5, no_probability: 0.5 }),
+      error: null,
+    });
+    const { getMarketsWithFallback } = await importClient();
+    const result = await getMarketsWithFallback();
+    expect(result).toMatchObject({ source: "preview" });
+    expect(result.markets.every((market) => market.yesPrice == null && market.noPrice == null)).toBe(true);
+  });
+
+  it("keeps qualified prices when volume metadata is partial", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify([{}, [
+      { coin: "#12090", dayNtlVlm: "34" },
+    ]]), { status: 200, headers: { "content-type": "application/json" } })));
+    const { getMarketsWithFallback } = await importClient();
+    const snapshot = await getMarketsWithFallback();
+    expect(snapshot).toMatchObject({
+      source: "live",
+      volume24hUsd: null,
+      markets: [{ id: "1209", yesPrice: 0.34, noPrice: 0.66, volume24hUsd: null }],
+    });
+  });
+
+  it("caches only optional volume metadata and expires it deterministically", async () => {
+    const { getMarketsWithFallback, VOLUME_CACHE_MS } = await importClient();
+    await getMarketsWithFallback();
+    vi.advanceTimersByTime(VOLUME_CACHE_MS - 1);
+    await getMarketsWithFallback();
+    expect(fetch).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1_002);
+    await getMarketsWithFallback();
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(publicState.rpc).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not bypass a failed qualified snapshot with a direct upstream retry", async () => {
+    publicState.rpc.mockRejectedValue(new Error("database unavailable"));
     const { getMarketsForMovers } = await importClient();
 
     const result = await getMarketsForMovers();
 
-    expect(result).toMatchObject({ source: "live", markets: [{ id: "1209" }] });
-    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(result).toMatchObject({ source: "preview" });
+    expect(publicState.rpc).toHaveBeenCalledTimes(1);
   });
 
-  it("coalesces concurrent foreground retries for Movers", async () => {
-    let calls = 0;
-    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      calls += 1;
-      if (calls <= 2) return new Response("upstream unavailable", { status: 503 });
-      const body = JSON.parse(String(init?.body)) as { type: string };
-      const value = body.type === "outcomeMeta" ? metadata : body.type === "spotMetaAndAssetCtxs" ? spotContexts : mids;
-      return new Response(JSON.stringify(value), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
-    }));
+  it("coalesces concurrent Movers reads through the qualified store", async () => {
     const { getMarketsForMovers } = await importClient();
 
     const results = await Promise.all([
@@ -330,10 +288,11 @@ describe("public HIP-4 market snapshot cache", () => {
     ]);
 
     expect(results.every((result) => result.source === "live")).toBe(true);
-    expect(fetch).toHaveBeenCalledTimes(5);
+    expect(publicState.rpc).toHaveBeenCalledTimes(1);
   });
 
   it("keeps Movers fail-closed when the foreground retry also fails", async () => {
+    publicState.rpc.mockRejectedValue(new Error("database unavailable"));
     vi.stubGlobal("fetch", vi.fn(async () => new Response("upstream unavailable", { status: 503 })));
     const { getMarketsForMovers } = await importClient();
 
@@ -341,27 +300,25 @@ describe("public HIP-4 market snapshot cache", () => {
 
     expect(result.source).toBe("preview");
     expect(result.markets).toHaveLength(4);
-    expect(fetch).toHaveBeenCalledTimes(4);
+    expect(publicState.rpc).toHaveBeenCalledTimes(1);
   });
 
   it("replaces an expired cached snapshot before calculating Movers", async () => {
     const { getMarketsForMovers, getMarketsWithFallback } = await importClient();
     expect((await getMarketsWithFallback()).markets[0].yesPrice).toBe(0.34);
 
-    vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
-      const body = JSON.parse(String(init?.body)) as { type: string };
-      const value = body.type === "outcomeMeta"
-        ? metadata
-        : body.type === "spotMetaAndAssetCtxs"
-          ? spotContexts
-          : { "#12090": "0.58", "#12091": "0.42" };
-      return new Response(JSON.stringify(value), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      });
+    publicState.rpc.mockImplementation(async () => ({
+      data: qualifiedRows({
+        yes_probability: 0.58,
+        no_probability: 0.42,
+        yes_best_bid: 0.57,
+        yes_best_ask: 0.59,
+        no_best_bid: 0.41,
+        no_best_ask: 0.43,
+      }),
+      error: null,
     }));
     vi.advanceTimersByTime(60_001);
-    cacheState.returnStaleOnExpiry = true;
 
     const result = await getMarketsForMovers();
 

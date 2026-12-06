@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { Market } from "@/lib/types";
-import { QualifiedMarketPipeline } from "./price-pipeline";
+import { MARKET_CATALOG_REFRESH_MS, QualifiedMarketPipeline } from "./price-pipeline";
 
 const NOW = Date.parse("2026-12-06T14:26:00.000Z");
 const catalog: Market[] = [{
@@ -63,12 +63,37 @@ describe("qualified market pipeline", () => {
 
   it("drops quotes for markets removed from the authoritative catalog", async () => {
     let current = catalog;
-    const pipeline = new QualifiedMarketPipeline(async () => current, () => NOW);
+    let now = NOW;
+    const pipeline = new QualifiedMarketPipeline(async () => current, () => now);
     await pipeline.refreshCatalog();
     pipeline.updateQuote({ coin: "#530530", observedAt: NOW, bestBid: 0.007, bestAsk: 0.009 });
     current = [];
+    now += MARKET_CATALOG_REFRESH_MS + 1;
     await pipeline.refreshCatalog();
     expect(pipeline.coins()).toEqual(new Set());
     expect(pipeline.qualifiedMarkets()).toEqual([]);
+  });
+
+  it("coalesces catalog refreshes, reuses fresh metadata, and retries after failure", async () => {
+    let now = NOW;
+    let fail = false;
+    const load = vi.fn(async () => {
+      if (fail) throw new Error("metadata unavailable");
+      return catalog;
+    });
+    const pipeline = new QualifiedMarketPipeline(load, () => now);
+
+    await Promise.all([pipeline.refreshCatalog(), pipeline.refreshCatalog(), pipeline.refreshCatalog()]);
+    expect(load).toHaveBeenCalledTimes(1);
+    await pipeline.refreshCatalog();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    now += MARKET_CATALOG_REFRESH_MS + 1;
+    fail = true;
+    await expect(pipeline.refreshCatalog()).rejects.toThrow("metadata unavailable");
+    expect(pipeline.coins()).toEqual(new Set(["#530530", "#530531"]));
+    fail = false;
+    await expect(pipeline.refreshCatalog()).resolves.toEqual(new Set(["#530530", "#530531"]));
+    expect(load).toHaveBeenCalledTimes(3);
   });
 });

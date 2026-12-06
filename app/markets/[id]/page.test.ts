@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   getAuthContext: vi.fn(),
   getMarketsWithFallback: vi.fn(),
   getMarketsPresentationSnapshot: vi.fn(),
+  getMarketHistorySeries: vi.fn(),
   alertForm: vi.fn(({ telegramConnected }: { telegramConnected: boolean }) =>
     createElement("div", {
       "data-testid": "alert-form",
@@ -27,6 +28,9 @@ vi.mock("@/lib/hyperliquid/client", () => ({
 }));
 vi.mock("@/lib/markets-data", () => ({
   getMarketsPresentationSnapshot: mocks.getMarketsPresentationSnapshot,
+}));
+vi.mock("@/lib/market-history-data", () => ({
+  getMarketHistorySeries: mocks.getMarketHistorySeries,
 }));
 vi.mock("@/components/alert-form", () => ({ AlertForm: mocks.alertForm }));
 vi.mock("@/components/product-shell", () => ({
@@ -77,6 +81,7 @@ describe("public market alert handoff", () => {
     vi.clearAllMocks();
     mocks.getMarketsWithFallback.mockResolvedValue({ markets: [market] });
     mocks.getMarketsPresentationSnapshot.mockResolvedValue(presentationSnapshot());
+    mocks.getMarketHistorySeries.mockResolvedValue(history);
   });
 
   it("uses the market title and default social image in share metadata", async () => {

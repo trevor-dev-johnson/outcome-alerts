@@ -274,7 +274,7 @@ export function MarketList({
   useEffect(() => {
     const refresh = async () => {
       try {
-        const response = await fetch("/api/markets");
+        const response = await fetch("/api/markets", { cache: "no-store" });
         if (!response.ok) throw new Error("Market refresh failed");
         const data = await response.json();
         setMarkets(data.markets);

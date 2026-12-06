@@ -1,12 +1,14 @@
-import { unstable_cache } from "next/cache";
 import type { Market, MarketCategory, MarketSnapshot } from "@/lib/types";
 import { createPublicClient } from "@/lib/supabase/public";
+import { classifyFreshness, CURRENT_PRICE_MAX_AGE_MS, oldestTimestamp } from "@/lib/freshness";
+import { rpcWithTimeout } from "@/lib/supabase/rpc";
+import { qualifyMarketPrice, type BookQuote } from "@/lib/price-quality";
 
 const API_URL = process.env.HYPERLIQUID_API_URL ?? "https://api.hyperliquid.xyz";
-export const MARKET_CACHE_SECONDS = 5;
-const MARKET_REFRESH_INTERVAL_MS = MARKET_CACHE_SECONDS * 1_000;
-export const MARKET_SNAPSHOT_MAX_AGE_MS = 60_000;
-const MARKET_REVALIDATION_COOLDOWN_MS = 10_000;
+export const MARKET_SNAPSHOT_MAX_AGE_MS = CURRENT_PRICE_MAX_AGE_MS;
+export const MARKET_READ_COALESCE_MS = 1_000;
+export const VOLUME_CACHE_MS = 60_000;
+const VOLUME_TIMEOUT_MS = 1_500;
 
 interface OutcomeMetaItem {
   outcome: number | string;
@@ -169,7 +171,7 @@ function sideCoin(outcomeId: string, sideIndex: number) {
   return `#${Number(outcomeId) * 10 + sideIndex}`;
 }
 
-async function info<T>(requestType: string, body: Record<string, unknown>): Promise<T> {
+async function info<T>(requestType: string, body: Record<string, unknown>, timeoutMs = 10_000): Promise<T> {
   const startedAt = performance.now();
   let status = 0;
   try {
@@ -178,7 +180,7 @@ async function info<T>(requestType: string, body: Record<string, unknown>): Prom
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
       cache: "no-store",
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     status = response.status;
     if (!response.ok) throw new Error(`Hyperliquid returned ${response.status}`);
@@ -295,9 +297,42 @@ export const previewMarkets: Market[] = [
 
 type LiveMarketSnapshot = Omit<MarketSnapshot, "source"> & { source: "live" };
 
+type VolumeSnapshot = {
+  expiresAt: number;
+  byCoin: Map<string, number>;
+};
+
+let volumeSnapshot: VolumeSnapshot | null = null;
+let volumeReadInFlight: Promise<VolumeSnapshot | null> | null = null;
+
+async function loadVolumes(now: number) {
+  if (volumeSnapshot && now <= volumeSnapshot.expiresAt) return volumeSnapshot;
+  if (!volumeReadInFlight) {
+    volumeReadInFlight = info<[unknown, SpotAssetContext[]]>(
+      "spotMetaAndAssetCtxs",
+      { type: "spotMetaAndAssetCtxs" },
+      VOLUME_TIMEOUT_MS,
+    ).then(([, contexts]) => {
+      const byCoin = new Map<string, number>();
+      for (const context of contexts) {
+        const volume = Number(context.dayNtlVlm);
+        if (context.coin && Number.isFinite(volume) && volume >= 0) byCoin.set(context.coin, volume);
+      }
+      const result = { expiresAt: Date.now() + VOLUME_CACHE_MS, byCoin };
+      volumeSnapshot = result;
+      return result;
+    }).catch((error) => {
+      console.error("hip4_volume_fetch_failed", { error: error instanceof Error ? error.message : String(error) });
+      return null;
+    }).finally(() => { volumeReadInFlight = null; });
+  }
+  return volumeReadInFlight;
+}
+
 async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
   type Row = {
     snapshot_observed_at: string;
+    snapshot_market_count: number | string;
     market_id: string;
     market_name: string;
     yes_coin: string;
@@ -316,64 +351,106 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
     no_best_ask: number | string | null;
     max_spread: number | string;
   };
-  const { data, error } = await createPublicClient().rpc("read_qualified_market_snapshot", {
+  const now = Date.now();
+  const volumePromise = loadVolumes(now);
+  const { data, error } = await rpcWithTimeout<Row[]>(createPublicClient(), "read_qualified_market_snapshot", {
     p_max_age_seconds: Math.floor(MARKET_SNAPSHOT_MAX_AGE_MS / 1_000),
   });
   if (error) throw error;
   const rows = (data ?? []) as Row[];
   if (!rows.length) throw new Error("No fresh qualified market snapshot is available");
-  const fetchedAt = rows[0].snapshot_observed_at;
-  if (rows.some((row) => row.snapshot_observed_at !== fetchedAt)) {
-    throw new Error("Qualified market snapshot contains mixed batches");
+  const batchObservedAt = rows[0].snapshot_observed_at;
+  const expectedCount = Number(rows[0].snapshot_market_count);
+  if (
+    !Number.isInteger(expectedCount) || expectedCount < 1 || rows.length !== expectedCount ||
+    classifyFreshness(batchObservedAt, now, MARKET_SNAPSHOT_MAX_AGE_MS) !== "current" ||
+    rows.some((row) => row.snapshot_observed_at !== batchObservedAt || Number(row.snapshot_market_count) !== expectedCount)
+  ) {
+    throw new Error("Qualified market snapshot is incomplete or contains mixed batches");
   }
-  let markets: Market[] = rows.map((row) => ({
-    id: row.market_id,
-    name: row.market_name,
-    category: row.category ?? undefined,
-    venue: row.venue ?? undefined,
-    protocolNative: row.protocol_native,
-    yesCoin: row.yes_coin,
-    noCoin: row.no_coin,
-    yesPrice: Number(row.yes_probability),
-    noPrice: Number(row.no_probability),
-    priceQuality: "qualified",
-    priceProvenance: row.provenance,
-    priceObservedAt: row.price_observed_at,
-    yesBestBid: row.yes_best_bid == null ? null : Number(row.yes_best_bid),
-    yesBestAsk: row.yes_best_ask == null ? null : Number(row.yes_best_ask),
-    noBestBid: row.no_best_bid == null ? null : Number(row.no_best_bid),
-    noBestAsk: row.no_best_ask == null ? null : Number(row.no_best_ask),
-    maxSpread: Number(row.max_spread),
-    closesAt: row.closes_at,
-  }));
+  const fetchedAt = oldestTimestamp(rows.map((row) => row.price_observed_at));
+  if (!fetchedAt || classifyFreshness(fetchedAt, now, MARKET_SNAPSHOT_MAX_AGE_MS) !== "current") {
+    throw new Error("Qualified market snapshot is expired");
+  }
+  const marketIds = new Set<string>();
+  const outcomeCoins = new Set<string>();
+  const markets: Market[] = rows.map((row) => {
+    const yesPrice = Number(row.yes_probability);
+    const noPrice = Number(row.no_probability);
+    const maxSpread = Number(row.max_spread);
+    const observedAt = Date.parse(row.price_observed_at);
+    const level = (value: number | string | null) => value == null ? null : Number(value);
+    const quotes = new Map<string, BookQuote>([
+      [row.yes_coin, {
+        coin: row.yes_coin,
+        observedAt,
+        bestBid: level(row.yes_best_bid),
+        bestAsk: level(row.yes_best_ask),
+      }],
+      [row.no_coin, {
+        coin: row.no_coin,
+        observedAt,
+        bestBid: level(row.no_best_bid),
+        bestAsk: level(row.no_best_ask),
+      }],
+    ]);
+    const requalified = qualifyMarketPrice({ yesCoin: row.yes_coin, noCoin: row.no_coin }, quotes, observedAt);
+    if (
+      !row.market_id || !row.market_name || !row.yes_coin || !row.no_coin || row.yes_coin === row.no_coin ||
+      marketIds.has(row.market_id) || outcomeCoins.has(row.yes_coin) || outcomeCoins.has(row.no_coin) ||
+      !Number.isFinite(yesPrice) || yesPrice < 0 || yesPrice > 1 ||
+      !Number.isFinite(noPrice) || noPrice < 0 || noPrice > 1 ||
+      Math.abs(yesPrice + noPrice - 1) > 0.000001 ||
+      !Number.isFinite(maxSpread) || maxSpread < 0 || maxSpread > 0.1 ||
+      classifyFreshness(row.price_observed_at, now, MARKET_SNAPSHOT_MAX_AGE_MS) !== "current" ||
+      requalified.quality !== "qualified" ||
+      requalified.provenance !== row.provenance ||
+      Math.abs(requalified.yesProbability - yesPrice) > 0.000001 ||
+      Math.abs(requalified.noProbability - noPrice) > 0.000001 ||
+      Math.abs(requalified.maxSpread - maxSpread) > 0.000001
+    ) throw new Error("Qualified market snapshot contains an invalid row");
+    marketIds.add(row.market_id);
+    outcomeCoins.add(row.yes_coin);
+    outcomeCoins.add(row.no_coin);
+    return {
+      id: row.market_id,
+      name: row.market_name,
+      category: row.category ?? undefined,
+      venue: row.venue ?? undefined,
+      protocolNative: row.protocol_native,
+      yesCoin: row.yes_coin,
+      noCoin: row.no_coin,
+      yesPrice,
+      noPrice,
+      priceQuality: "qualified",
+      priceProvenance: row.provenance,
+      priceObservedAt: row.price_observed_at,
+      yesBestBid: row.yes_best_bid == null ? null : Number(row.yes_best_bid),
+      yesBestAsk: row.yes_best_ask == null ? null : Number(row.yes_best_ask),
+      noBestBid: row.no_best_bid == null ? null : Number(row.no_best_bid),
+      noBestAsk: row.no_best_ask == null ? null : Number(row.no_best_ask),
+      maxSpread,
+      closesAt: row.closes_at,
+    } satisfies Market;
+  });
   let volume24hUsd: number | null = null;
-  try {
-    const [, contexts] = await info<[unknown, SpotAssetContext[]]>("spotMetaAndAssetCtxs", { type: "spotMetaAndAssetCtxs" });
-    const contextByCoin = new Map(contexts.map((context) => [context.coin, context]));
-    const volumes = new Map(markets.map((market) => {
-      const yes = Number(contextByCoin.get(market.yesCoin)?.dayNtlVlm);
-      const no = Number(contextByCoin.get(market.noCoin)?.dayNtlVlm);
-      return [market.id, Number.isFinite(yes) && yes >= 0 && Number.isFinite(no) && no >= 0 ? yes + no : null] as const;
-    }));
-    markets = markets.map((market) => ({ ...market, volume24hUsd: volumes.get(market.id) }));
-    const known = [...volumes.values()].filter((value): value is number => value != null);
-    volume24hUsd = known.length === markets.length ? known.reduce((total, volume) => total + volume, 0) : null;
-  } catch (error) {
-    console.error("hip4_volume_fetch_failed", { error: error instanceof Error ? error.message : String(error) });
+  const volumes = await volumePromise;
+  if (volumes) {
+    const known: number[] = [];
+    for (const market of markets) {
+      const yes = volumes.byCoin.get(market.yesCoin);
+      const no = volumes.byCoin.get(market.noCoin);
+      market.volume24hUsd = yes == null || no == null ? null : yes + no;
+      if (market.volume24hUsd != null) known.push(market.volume24hUsd);
+    }
+    if (known.length === markets.length) volume24hUsd = known.reduce((total, volume) => total + volume, 0);
   }
   return { markets, source: "live", fetchedAt, volume24hUsd };
 }
 
-const loadCachedLiveMarketSnapshot = unstable_cache(
-  loadLiveMarketSnapshot,
-  ["public-hip4-market-snapshot-v5"],
-  { revalidate: MARKET_CACHE_SECONDS, tags: ["public-hip4-markets"] },
-);
-
 let recentSnapshot: LiveMarketSnapshot | null = null;
 let snapshotReadInFlight: Promise<LiveMarketSnapshot> | null = null;
-let moversRefreshInFlight: Promise<LiveMarketSnapshot> | null = null;
-let staleRevalidationCooldownUntil = 0;
+let recentSnapshotReadAt = 0;
 
 function snapshotAgeMs(snapshot: Pick<MarketSnapshot, "fetchedAt">, now = Date.now()) {
   const fetchedAt = Date.parse(snapshot.fetchedAt);
@@ -385,48 +462,22 @@ export function isMarketSnapshotUsable(
   snapshot: Pick<MarketSnapshot, "source" | "fetchedAt">,
   now = Date.now(),
 ) {
-  return snapshot.source !== "preview" && snapshotAgeMs(snapshot, now) <= MARKET_SNAPSHOT_MAX_AGE_MS;
+  return snapshot.source === "live" && snapshotAgeMs(snapshot, now) <= MARKET_SNAPSHOT_MAX_AGE_MS;
 }
 
 async function readSharedSnapshot() {
-  if (recentSnapshot) {
-    const now = Date.now();
-    if (
-      snapshotAgeMs(recentSnapshot, now) <= MARKET_REFRESH_INTERVAL_MS ||
-      now < staleRevalidationCooldownUntil
-    ) {
-      return recentSnapshot;
-    }
-  }
+  const now = Date.now();
+  if (recentSnapshot && now - recentSnapshotReadAt <= MARKET_READ_COALESCE_MS) return recentSnapshot;
   if (!snapshotReadInFlight) {
-    snapshotReadInFlight = loadCachedLiveMarketSnapshot()
+    snapshotReadInFlight = loadLiveMarketSnapshot()
       .then((snapshot) => {
-        const resolvedSnapshot = recentSnapshot &&
-          Date.parse(recentSnapshot.fetchedAt) > Date.parse(snapshot.fetchedAt)
-          ? recentSnapshot
-          : snapshot;
-        recentSnapshot = resolvedSnapshot;
-        staleRevalidationCooldownUntil = snapshotAgeMs(resolvedSnapshot) > MARKET_REFRESH_INTERVAL_MS
-          ? Date.now() + MARKET_REVALIDATION_COOLDOWN_MS
-          : 0;
-        return resolvedSnapshot;
+        recentSnapshot = snapshot;
+        recentSnapshotReadAt = Date.now();
+        return snapshot;
       })
       .finally(() => { snapshotReadInFlight = null; });
   }
   return snapshotReadInFlight;
-}
-
-async function refreshMoversSnapshot() {
-  if (!moversRefreshInFlight) {
-    moversRefreshInFlight = loadLiveMarketSnapshot()
-      .then((snapshot) => {
-        recentSnapshot = snapshot;
-        staleRevalidationCooldownUntil = 0;
-        return snapshot;
-      })
-      .finally(() => { moversRefreshInFlight = null; });
-  }
-  return moversRefreshInFlight;
 }
 
 export async function getMarketsWithFallback(): Promise<MarketSnapshot> {
@@ -434,9 +485,8 @@ export async function getMarketsWithFallback(): Promise<MarketSnapshot> {
   try {
     const snapshot = await readSharedSnapshot();
     const ageMs = snapshotAgeMs(snapshot);
-    // Next can return the previous value while it performs one coalesced
-    // background revalidation. Keep that behavior fast, but never call the
-    // expired snapshot live.
+    // Coalescing never changes source time. Re-check it on every caller so a
+    // snapshot that expires during the one-second window is never called live.
     const source = ageMs > MARKET_SNAPSHOT_MAX_AGE_MS ? "stale" : "live";
     console.info("public_market_snapshot_timing", {
       durationMs: Math.round(performance.now() - startedAt),
@@ -460,25 +510,24 @@ export async function getMarketsWithFallback(): Promise<MarketSnapshot> {
     console.error("market_fetch_failed", { error: error instanceof Error ? error.message : String(error) });
     console.info("public_market_snapshot_timing", {
       durationMs: Math.round(performance.now() - startedAt),
-      snapshotAgeMs: 0,
-      source: "preview",
-      marketCount: previewMarkets.length,
+      snapshotAgeMs: recentSnapshot ? snapshotAgeMs(recentSnapshot) : 0,
+      source: recentSnapshot ? "stale" : "preview",
+      marketCount: recentSnapshot?.markets.length ?? previewMarkets.length,
     });
+    if (recentSnapshot) return {
+      ...recentSnapshot,
+      source: "stale",
+      markets: recentSnapshot.markets.map((market) => ({
+        ...market,
+        yesPrice: null,
+        noPrice: null,
+        priceQuality: "unverified",
+      })),
+    };
     return { markets: previewMarkets, source: "preview", fetchedAt: new Date().toISOString(), volume24hUsd: null };
   }
 }
 
 export async function getMarketsForMovers(): Promise<MarketSnapshot> {
-  const cached = await getMarketsWithFallback();
-  if (cached.source === "live" && isMarketSnapshotUsable(cached)) return cached;
-
-  try {
-    return await refreshMoversSnapshot();
-  } catch (error) {
-    console.error("movers_market_refresh_failed", {
-      error: error instanceof Error ? error.message : String(error),
-      fallbackSource: cached.source,
-    });
-    return cached;
-  }
+  return getMarketsWithFallback();
 }

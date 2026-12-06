@@ -1,6 +1,6 @@
-import { unstable_cache } from "next/cache";
 import { hasSupabaseEnv } from "@/lib/env";
 import { getMarketsForMovers } from "@/lib/hyperliquid/client";
+import { LAST_KNOWN_MOVEMENT_MAX_AGE_MS } from "@/lib/freshness";
 import {
   CURRENT_OBSERVATION_MAX_AGE_MS,
   MAX_MOVER_MARKET_IDS,
@@ -12,12 +12,12 @@ import {
   type MoverWindow,
 } from "@/lib/movers";
 import { createPublicClient } from "@/lib/supabase/public";
+import { rpcWithTimeout } from "@/lib/supabase/rpc";
 import type { MarketSparkline24hByMarket } from "@/lib/market-sparklines";
 import type { Market, MarketCategory } from "@/lib/types";
 
-export const MOVERS_HISTORY_CACHE_SECONDS = 25;
 export const MOVERS_HISTORY_MAX_CONCURRENCY = 2;
-export const MOVERS_LAST_KNOWN_MAX_AGE_MS = 10 * 60_000;
+export const MOVERS_LAST_KNOWN_MAX_AGE_MS = LAST_KNOWN_MOVEMENT_MAX_AGE_MS;
 
 export type MoversSnapshot = {
   state: "live" | "updating" | "last-known" | "collecting" | "stale" | "upstream-error" | "unavailable" | "empty";
@@ -97,7 +97,12 @@ async function loadPublicHistory(
     marketIdBatches,
     MOVERS_HISTORY_MAX_CONCURRENCY,
     async (marketIds, batchIndex) => {
-      const { data, error } = await supabase.rpc("closest_market_probability_observations", {
+      const { data, error } = await rpcWithTimeout<Array<{
+        market_id: unknown;
+        bucket_at: unknown;
+        observed_at: unknown;
+        yes_probability: number | string;
+      }>>(supabase, "closest_market_probability_observations", {
         p_market_ids: marketIds,
         p_target_at: targetAt,
         p_tolerance_seconds: toleranceSeconds,
@@ -112,12 +117,7 @@ async function loadPublicHistory(
         throw new Error("Public Movers history is unavailable");
       }
 
-      const rows = (data ?? []) as Array<{
-        market_id: unknown;
-        bucket_at: unknown;
-        observed_at: unknown;
-        yes_probability: number | string;
-      }>;
+      const rows = data ?? [];
       return rows.map((row) => ({
         market_id: String(row.market_id),
         bucket_at: String(row.bucket_at),
@@ -128,11 +128,6 @@ async function loadPublicHistory(
   );
   return batchRows.flat();
 }
-
-const moversCacheOptions = {
-  revalidate: MOVERS_HISTORY_CACHE_SECONDS,
-  tags: ["public-hip4-movers-history"],
-};
 
 class MoversLoadError extends Error {
   constructor(readonly snapshot: MoversSnapshot) {
@@ -183,10 +178,19 @@ async function loadDurableMoversFallback(
   if (!hasSupabaseEnv()) return null;
 
   const supabase = createPublicClient();
-  const { data, error } = await supabase.rpc("read_market_movers_fallback", {
-    p_window: window,
-    p_max_age_seconds: MOVERS_LAST_KNOWN_MAX_AGE_MS / 1_000,
-  });
+  let response: Awaited<ReturnType<typeof rpcWithTimeout<DurableMoverRow[]>>>;
+  try {
+    response = await rpcWithTimeout<DurableMoverRow[]>(supabase, "read_market_movers_fallback", {
+      p_window: window,
+      p_max_age_seconds: MOVERS_LAST_KNOWN_MAX_AGE_MS / 1_000,
+    });
+  } catch (error) {
+    console.error("movers_fallback_read_failed", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return null;
+  }
+  const { data, error } = response;
   if (error) {
     console.error("movers_fallback_read_failed", { code: error.code });
     return null;
@@ -279,8 +283,12 @@ async function loadDurableMoversFallback(
   };
 }
 
-async function calculateMoversSnapshot(window: MoverWindow): Promise<MoversSnapshot> {
-  const marketSnapshot = await getMarketsForMovers();
+async function calculateMoversSnapshot(
+  window: MoverWindow,
+  now: number,
+  suppliedMarketSnapshot?: Awaited<ReturnType<typeof getMarketsForMovers>>,
+): Promise<MoversSnapshot> {
+  const marketSnapshot = suppliedMarketSnapshot ?? await getMarketsForMovers();
   const empty: Omit<MoversSnapshot, "state"> = {
     movers: [],
     window,
@@ -293,12 +301,15 @@ async function calculateMoversSnapshot(window: MoverWindow): Promise<MoversSnaps
   if (marketSnapshot.source === "preview") {
     throw new MoversLoadError({ ...empty, state: "upstream-error" });
   }
+  if (marketSnapshot.source !== "live") {
+    throw new MoversLoadError({ ...empty, state: "stale" });
+  }
   if (!hasSupabaseEnv()) {
     throw new MoversLoadError({ ...empty, state: "unavailable" });
   }
 
   const currentAt = Date.parse(marketSnapshot.fetchedAt);
-  const currentAgeMs = Date.now() - currentAt;
+  const currentAgeMs = now - currentAt;
   if (
     !Number.isFinite(currentAt) ||
     currentAgeMs < 0 ||
@@ -335,12 +346,10 @@ async function calculateMoversSnapshot(window: MoverWindow): Promise<MoversSnaps
     observations,
     currentObservedAt: marketSnapshot.fetchedAt,
     window,
-    now: Date.now(),
+    now,
   });
   return {
-    state: movers.length > 0
-      ? marketSnapshot.source === "stale" ? "updating" : "live"
-      : "collecting",
+    state: movers.length > 0 ? "live" : "collecting",
     movers,
     window,
     fetchedAt: marketSnapshot.fetchedAt,
@@ -350,48 +359,26 @@ async function calculateMoversSnapshot(window: MoverWindow): Promise<MoversSnaps
   };
 }
 
-const loadCached5mMovers = unstable_cache(
-  () => calculateMoversSnapshot("5m"),
-  ["public-hip4-movers-result-v1", "5m"],
-  moversCacheOptions,
-);
-const loadCached1hMovers = unstable_cache(
-  () => calculateMoversSnapshot("1h"),
-  ["public-hip4-movers-result-v1", "1h"],
-  moversCacheOptions,
-);
-const loadCached24hMovers = unstable_cache(
-  () => calculateMoversSnapshot("24h"),
-  ["public-hip4-movers-result-v1", "24h"],
-  moversCacheOptions,
-);
+const moversInFlight = new Map<MoverWindow, Promise<MoversSnapshot>>();
 
-function loadCachedMovers(window: MoverWindow) {
-  if (window === "5m") return loadCached5mMovers();
-  if (window === "1h") return loadCached1hMovers();
-  return loadCached24hMovers();
+function loadMoversCoalesced(window: MoverWindow, now: number) {
+  const existing = moversInFlight.get(window);
+  if (existing) return existing;
+  const request = calculateMoversSnapshot(window, now)
+    .finally(() => moversInFlight.delete(window));
+  moversInFlight.set(window, request);
+  return request;
 }
 
 export async function getMoversSnapshot(
   window: MoverWindow,
   now = Date.now(),
+  marketSnapshot?: Awaited<ReturnType<typeof getMarketsForMovers>>,
 ): Promise<MoversSnapshot> {
   try {
-    const snapshot = await loadCachedMovers(window);
-    const observedAt = snapshot.fetchedAt ? Date.parse(snapshot.fetchedAt) : Number.NaN;
-    const ageMs = now - observedAt;
-
-    if (!Number.isFinite(observedAt) || ageMs < 0 || ageMs > MOVERS_LAST_KNOWN_MAX_AGE_MS) {
-      return await loadDurableMoversFallback(window, now) ??
-        { ...snapshot, state: "stale", movers: [] };
-    }
-    if (ageMs > CURRENT_OBSERVATION_MAX_AGE_MS && snapshot.movers.length > 0) {
-      return { ...snapshot, state: "last-known" };
-    }
-    if (ageMs > CURRENT_OBSERVATION_MAX_AGE_MS) {
-      return { ...snapshot, state: "stale", movers: [] };
-    }
-    return snapshot;
+    return marketSnapshot
+      ? await calculateMoversSnapshot(window, now, marketSnapshot)
+      : await loadMoversCoalesced(window, now);
   } catch (error) {
     const fallback = await loadDurableMoversFallback(window, now);
     if (fallback) return fallback;

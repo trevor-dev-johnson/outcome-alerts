@@ -105,6 +105,22 @@ describe("24-hour market movement derivation", () => {
     expect(movements.up).toBeUndefined();
     expect(movements.down).toBeUndefined();
   });
+
+  it("does not combine current prices and movement history from different snapshots", () => {
+    const markets = marketSnapshot();
+    const movers = moversSnapshot();
+    expect(deriveMarketMovements24h(markets, {
+      ...movers,
+      fetchedAt: new Date(Date.parse(CURRENT_AT) + 1).toISOString(),
+    })).toEqual({});
+    expect(deriveMarketMovements24h(markets, {
+      ...movers,
+      movers: movers.movers.map((mover) => ({
+        ...mover,
+        currentObservedAt: new Date(Date.parse(CURRENT_AT) + 1).toISOString(),
+      })),
+    })).toEqual({});
+  });
 });
 
 describe("24-hour market movement presentation", () => {

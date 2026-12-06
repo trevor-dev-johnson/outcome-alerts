@@ -7,7 +7,7 @@ vi.mock("@/lib/hyperliquid/client", () => ({
   isMarketSnapshotUsable: (snapshot: { source: string; fetchedAt: string }, now = Date.now()) => {
     const fetchedAt = Date.parse(snapshot.fetchedAt);
     const ageMs = now - fetchedAt;
-    return snapshot.source !== "preview" && Number.isFinite(fetchedAt) && ageMs >= 0 && ageMs <= 60_000;
+    return snapshot.source === "live" && Number.isFinite(fetchedAt) && ageMs >= 0 && ageMs <= 60_000;
   },
 }));
 vi.mock("next/cache", () => ({ revalidatePath: mocks.revalidate }));
@@ -61,9 +61,9 @@ describe("Radar actions", () => {
     expect(await createRadarSubscription({}, form())).toHaveProperty("error");
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
-  it("accepts usable cached metadata but rejects missing, closed, invalid-date, or unpriced markets", async () => {
+  it("accepts current live metadata but rejects missing, closed, invalid-date, or unpriced markets", async () => {
     mocks.markets.mockResolvedValue({
-      source: "stale",
+      source: "live",
       fetchedAt: new Date(Date.now() - 30_000).toISOString(),
       markets: [{ id: "1", name: "Team names only", searchTerms: ["NBA"], yesPrice: 0.4, noPrice: 0.6 }],
     });

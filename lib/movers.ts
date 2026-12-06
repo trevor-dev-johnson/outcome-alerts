@@ -1,11 +1,12 @@
 import type { Market } from "@/lib/types";
+import { CURRENT_PRICE_MAX_AGE_MS } from "@/lib/freshness";
 
 export const MOVER_WINDOWS = ["5m", "1h", "24h"] as const;
 export type MoverWindow = (typeof MOVER_WINDOWS)[number];
 
 export const OBSERVATION_BUCKET_MS = 5 * 60_000;
 export const OBSERVATION_RETENTION_MS = 48 * 60 * 60_000;
-export const CURRENT_OBSERVATION_MAX_AGE_MS = 60_000;
+export const CURRENT_OBSERVATION_MAX_AGE_MS = CURRENT_PRICE_MAX_AGE_MS;
 export const MAX_MOVER_MARKET_IDS = 300;
 export const MAX_MOVER_TOTAL_MARKET_IDS = 900;
 

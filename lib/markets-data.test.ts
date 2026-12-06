@@ -47,7 +47,11 @@ describe("Markets presentation data", () => {
 
     expect(mocks.getMarketsWithFallback).toHaveBeenCalledTimes(1);
     expect(mocks.getMoversSnapshot).toHaveBeenCalledTimes(1);
-    expect(mocks.getMoversSnapshot).toHaveBeenCalledWith("24h");
+    expect(mocks.getMoversSnapshot).toHaveBeenCalledWith(
+      "24h",
+      expect.any(Number),
+      expect.objectContaining({ source: "live", fetchedAt }),
+    );
     expect(result.movement24hByMarket["42"]).toMatchObject({ deltaPoints: 10, direction: "up" });
     expect(result.sparkline24hByMarket).toEqual({});
   });

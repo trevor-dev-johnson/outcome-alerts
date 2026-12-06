@@ -9,7 +9,7 @@ export async function GET() {
   const durationMs = Math.round(performance.now() - startedAt);
   return NextResponse.json(result, {
     headers: {
-      "cache-control": "public, s-maxage=5, stale-while-revalidate=15",
+      "cache-control": "no-store, max-age=0",
       "server-timing": `markets;dur=${durationMs}`,
     },
   });

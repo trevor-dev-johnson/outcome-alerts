@@ -6,61 +6,6 @@ const mocks = vi.hoisted(() => ({
   createPublicClient: vi.fn(),
 }));
 
-const cacheState = vi.hoisted(() => ({
-  entries: new Map<string, { value?: unknown; expiresAt: number; inFlight?: Promise<unknown> }>(),
-  options: [] as Array<{ revalidate: number; tags: string[] }>,
-  returnStaleOnExpiry: false,
-}));
-
-vi.mock("next/cache", () => ({
-  unstable_cache: (
-    loader: () => Promise<unknown>,
-    keys: string[],
-    options: { revalidate: number; tags: string[] },
-  ) => {
-    cacheState.options.push(options);
-    const key = keys.join(":");
-    return async () => {
-      const entry = cacheState.entries.get(key);
-      if (entry?.value !== undefined && Date.now() <= entry.expiresAt) return entry.value;
-      if (entry?.inFlight) return entry.inFlight;
-
-      if (entry?.value !== undefined && cacheState.returnStaleOnExpiry) {
-        const inFlight = loader()
-          .then((value) => {
-            cacheState.entries.set(key, {
-              value,
-              expiresAt: Date.now() + options.revalidate * 1_000,
-            });
-          })
-          .catch(() => {
-            cacheState.entries.set(key, {
-              value: entry.value,
-              expiresAt: 0,
-            });
-          });
-        cacheState.entries.set(key, { ...entry, inFlight });
-        return entry.value;
-      }
-
-      const inFlight = loader()
-        .then((value) => {
-          cacheState.entries.set(key, {
-            value,
-            expiresAt: Date.now() + options.revalidate * 1_000,
-          });
-          return value;
-        })
-        .catch((error) => {
-          cacheState.entries.delete(key);
-          throw error;
-        });
-      cacheState.entries.set(key, { expiresAt: 0, inFlight });
-      return inFlight;
-    };
-  },
-}));
-
 vi.mock("@/lib/hyperliquid/client", () => ({
   getMarketsForMovers: mocks.getMarketsWithFallback,
 }));
@@ -69,7 +14,6 @@ vi.mock("@/lib/supabase/public", () => ({ createPublicClient: mocks.createPublic
 
 import {
   getMoversSnapshot,
-  MOVERS_HISTORY_CACHE_SECONDS,
   MOVERS_HISTORY_MAX_CONCURRENCY,
 } from "./movers-data";
 import { MAX_MOVER_TOTAL_MARKET_IDS, type MoverWindow } from "./movers";
@@ -124,8 +68,6 @@ describe("public Movers data access", () => {
     vi.clearAllMocks();
     vi.useFakeTimers();
     vi.setSystemTime(new Date(FETCHED_AT));
-    cacheState.entries.clear();
-    cacheState.returnStaleOnExpiry = false;
     mocks.hasSupabaseEnv.mockReturnValue(true);
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot());
     mocks.createPublicClient.mockReturnValue({
@@ -194,7 +136,6 @@ describe("public Movers data access", () => {
     expect(day.movers[0]).toMatchObject({ marketId: "101", deltaPoints: 10, direction: "up" });
     expect(day.sparkline24hByMarket).toEqual({});
 
-    cacheState.entries.clear();
     const hour = await getMoversSnapshot("1h", Date.parse(FETCHED_AT));
     expect(hour.sparkline24hByMarket).toEqual({});
   });
@@ -215,7 +156,6 @@ describe("public Movers data access", () => {
     const result = await getMoversSnapshot("5m", Date.parse(FETCHED_AT));
     expect(result).toMatchObject({ state: "upstream-error", movers: [] });
 
-    cacheState.entries.clear();
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("stale"));
     vi.setSystemTime(Date.parse(FETCHED_AT) + 61_000);
     const stale = await getMoversSnapshot("5m", Date.parse(FETCHED_AT) + 61_000);
@@ -254,26 +194,18 @@ describe("public Movers data access", () => {
 
     expect(await getMoversSnapshot("5m", Date.parse(FETCHED_AT) + 10 * 60_000 + 1))
       .toMatchObject({ state: "upstream-error", movers: [] });
-    cacheState.entries.clear();
     expect(await getMoversSnapshot("5m", Date.parse(FETCHED_AT) + 30_000))
       .toMatchObject({ state: "upstream-error", movers: [] });
   });
 
   it("keeps a bounded last-known result during a transient upstream failure", async () => {
-    const rpc = vi.fn(async (_name: string, args: { p_target_at: string }) => ({
-      data: [{
-        market_id: "101",
-        bucket_at: args.p_target_at,
-        observed_at: args.p_target_at,
-        yes_probability: 0.5,
-      }],
-      error: null,
-    }));
+    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_market_movers_fallback"
+      ? { data: durableRows(), error: null }
+      : { data: [{ market_id: "101", bucket_at: args.p_target_at, observed_at: args.p_target_at, yes_probability: 0.5 }], error: null });
     mocks.createPublicClient.mockReturnValue({ rpc });
 
     expect((await getMoversSnapshot("5m")).state).toBe("live");
     vi.advanceTimersByTime(61_000);
-    cacheState.returnStaleOnExpiry = true;
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
 
     const lastKnown = await getMoversSnapshot("5m");
@@ -298,30 +230,24 @@ describe("public Movers data access", () => {
     await getMoversSnapshot("1h");
 
     vi.advanceTimersByTime(10 * 60_000 + 1);
-    cacheState.returnStaleOnExpiry = true;
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
 
-    expect(await getMoversSnapshot("1h")).toMatchObject({ state: "stale", movers: [] });
+    expect(await getMoversSnapshot("1h")).toMatchObject({ state: "upstream-error", movers: [] });
   });
 
   it("recovers automatically when a fresh calculation replaces last-known data", async () => {
-    const rpc = vi.fn(async (_name: string, args: { p_target_at: string }) => ({
-      data: [{
-        market_id: "101",
-        bucket_at: args.p_target_at,
-        observed_at: args.p_target_at,
-        yes_probability: 0.5,
-      }],
-      error: null,
-    }));
+    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_market_movers_fallback"
+      ? { data: durableRows({
+          historical_bucket_at: "2026-09-29T12:00:00.000Z",
+          historical_observed_at: "2026-09-29T12:00:00.000Z",
+        }), error: null }
+      : { data: [{ market_id: "101", bucket_at: args.p_target_at, observed_at: args.p_target_at, yes_probability: 0.5 }], error: null });
     mocks.createPublicClient.mockReturnValue({ rpc });
     await getMoversSnapshot("24h");
 
     vi.advanceTimersByTime(61_000);
-    cacheState.returnStaleOnExpiry = true;
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
     expect((await getMoversSnapshot("24h")).state).toBe("last-known");
-    await cacheState.entries.get("public-hip4-movers-result-v1:24h")?.inFlight;
 
     const recoveredAt = new Date(Date.now()).toISOString();
     mocks.getMarketsWithFallback.mockResolvedValue({
@@ -330,7 +256,6 @@ describe("public Movers data access", () => {
       markets: [{ ...marketSnapshot().markets[0], yesPrice: 0.7, noPrice: 0.3 }],
     });
     await getMoversSnapshot("24h");
-    await cacheState.entries.get("public-hip4-movers-result-v1:24h")?.inFlight;
 
     expect(await getMoversSnapshot("24h")).toMatchObject({
       state: "live",
@@ -347,7 +272,7 @@ describe("public Movers data access", () => {
     expect(await getMoversSnapshot("5m")).toMatchObject({ state: "stale", movers: [] });
   });
 
-  it("labels a recent stale-cache comparison as updating, never live", async () => {
+  it("never calculates movement from a snapshot labeled stale", async () => {
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("stale"));
     const data = [{
       market_id: "101",
@@ -357,7 +282,7 @@ describe("public Movers data access", () => {
     }];
     mocks.createPublicClient.mockReturnValue({ rpc: vi.fn(async () => ({ data, error: null })) });
     const result = await getMoversSnapshot("5m", Date.parse(FETCHED_AT) + 20_000);
-    expect(result).toMatchObject({ state: "updating", movers: [{ deltaPoints: 10 }] });
+    expect(result).toMatchObject({ state: "stale", movers: [] });
   });
 
   it("fails closed when shared-history storage is unavailable", async () => {
@@ -487,21 +412,19 @@ describe("public Movers data access", () => {
     expect(maxActive).toBeLessThanOrEqual(MOVERS_HISTORY_MAX_CONCURRENCY);
   });
 
-  it("reuses the shared history result for repeated requests in the same window", async () => {
+  it("coalesces concurrent history reads without retaining a cross-request result cache", async () => {
     const rpc = vi.fn(async () => ({ data: [], error: null }));
     mocks.createPublicClient.mockReturnValue({ rpc });
 
-    await getMoversSnapshot("5m", Date.now());
-    vi.advanceTimersByTime(20_000);
-    await getMoversSnapshot("5m", Date.now());
+    await Promise.all([
+      getMoversSnapshot("5m", Date.now()),
+      getMoversSnapshot("5m", Date.now()),
+      getMoversSnapshot("5m", Date.now()),
+    ]);
 
     expect(rpc).toHaveBeenCalledTimes(1);
-    expect(MOVERS_HISTORY_CACHE_SECONDS).toBe(25);
-    expect(cacheState.options).toEqual([
-      { revalidate: 25, tags: ["public-hip4-movers-history"] },
-      { revalidate: 25, tags: ["public-hip4-movers-history"] },
-      { revalidate: 25, tags: ["public-hip4-movers-history"] },
-    ]);
+    await getMoversSnapshot("5m", Date.now());
+    expect(rpc).toHaveBeenCalledTimes(2);
   });
 
   it("keeps each supported Movers window in an independent cache entry", async () => {
@@ -513,21 +436,21 @@ describe("public Movers data access", () => {
     await getMoversSnapshot("24h", Date.now());
     await getMoversSnapshot("1h", Date.now());
 
-    expect(rpc).toHaveBeenCalledTimes(3);
+    expect(rpc).toHaveBeenCalledTimes(4);
     const calls = rpc.mock.calls as unknown as Array<[string, { p_target_at: string }]>;
     expect(calls.map((call) => call[1].p_target_at)).toEqual([
       "2026-09-30T11:55:00.000Z",
       "2026-09-30T11:00:00.000Z",
       "2026-09-29T12:00:00.000Z",
+      "2026-09-30T11:00:00.000Z",
     ]);
   });
 
-  it("performs a fresh history RPC after the cache expires", async () => {
+  it("performs a fresh history RPC for each sequential request", async () => {
     const rpc = vi.fn(async () => ({ data: [], error: null }));
     mocks.createPublicClient.mockReturnValue({ rpc });
 
     await getMoversSnapshot("5m", Date.now());
-    vi.advanceTimersByTime(25_001);
     await getMoversSnapshot("5m", Date.now());
 
     expect(rpc).toHaveBeenCalledTimes(2);

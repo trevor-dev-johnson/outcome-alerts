@@ -26,7 +26,7 @@ describe("Markets API", () => {
 
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ movement24hByMarket: {}, sparkline24hByMarket: {} });
-    expect(response.headers.get("cache-control")).toBe("public, s-maxage=5, stale-while-revalidate=15");
+    expect(response.headers.get("cache-control")).toBe("no-store, max-age=0");
     expect(mocks.getMarketsPresentationSnapshot).toHaveBeenCalledTimes(1);
   });
 });

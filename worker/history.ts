@@ -4,6 +4,7 @@ import {
   bucketStart,
 } from "@/lib/movers";
 import type { Market } from "@/lib/types";
+import { QUALIFIED_BOOK_MAX_AGE_MS } from "@/lib/freshness";
 import { defaultSupabaseRetryOptions, type RetryOptions, withRetry } from "./retry";
 
 const CLEANUP_INTERVAL_MS = 60 * 60_000;
@@ -133,7 +134,7 @@ export class MarketHistoryRecorder {
         !Number.isFinite(probability) || probability < 0 || probability > 1 ||
         !Number.isFinite(noProbability) || noProbability < 0 || noProbability > 1 ||
         !Number.isFinite(priceObservedAtMs) || priceObservedAtMs > observedAtMs ||
-        observedAtMs - priceObservedAtMs > 15_000 ||
+        observedAtMs - priceObservedAtMs > QUALIFIED_BOOK_MAX_AGE_MS ||
         !Number.isFinite(market.maxSpread)
       ) continue;
       const closesAt = market.closesAt ? Date.parse(market.closesAt) : Number.NaN;
