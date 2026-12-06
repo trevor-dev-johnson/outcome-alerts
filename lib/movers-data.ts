@@ -12,8 +12,7 @@ import {
   type MoverWindow,
 } from "@/lib/movers";
 import { createPublicClient } from "@/lib/supabase/public";
-import { getMarketSparklines24h, type MarketSparkline24hByMarket } from "@/lib/market-sparklines";
-import type { MarketMovement24hByMarket } from "@/lib/market-movements";
+import type { MarketSparkline24hByMarket } from "@/lib/market-sparklines";
 import type { Market, MarketCategory } from "@/lib/types";
 
 export const MOVERS_HISTORY_CACHE_SECONDS = 25;
@@ -338,18 +337,6 @@ async function calculateMoversSnapshot(window: MoverWindow): Promise<MoversSnaps
     window,
     now: Date.now(),
   });
-  const movement24hByMarket: MarketMovement24hByMarket = window === "24h"
-    ? Object.fromEntries(movers.map((mover) => [mover.marketId, {
-      deltaPoints: mover.deltaPoints,
-      direction: mover.direction,
-      currentObservedAt: mover.currentObservedAt,
-      historicalObservedAt: mover.historicalObservedAt,
-    }]))
-    : {};
-  const sparkline24hByMarket = window === "24h"
-    ? await getMarketSparklines24h(marketSnapshot, movement24hByMarket)
-    : {};
-
   return {
     state: movers.length > 0
       ? marketSnapshot.source === "stale" ? "updating" : "live"
@@ -359,7 +346,7 @@ async function calculateMoversSnapshot(window: MoverWindow): Promise<MoversSnaps
     fetchedAt: marketSnapshot.fetchedAt,
     eligibleMarketCount: eligibleMarkets.length,
     insufficientHistoryCount: Math.max(0, eligibleMarkets.length - movers.length),
-    sparkline24hByMarket,
+    sparkline24hByMarket: {},
   };
 }
 

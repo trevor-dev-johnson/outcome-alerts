@@ -63,6 +63,11 @@ describe("AlertsDashboard", () => {
     expect(html).toContain("Nearest trigger first");
     expect(html).toContain("Market near");
     expect(html).not.toContain("Market triggered");
+    expect(html).toContain('role="group"');
+    expect(html).toContain('aria-label="Filter by alert status"');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).not.toContain('role="tab"');
+    expect(html).not.toContain('role="tablist"');
   });
 
   it("renders contextual filtered and empty states without mock controls", () => {

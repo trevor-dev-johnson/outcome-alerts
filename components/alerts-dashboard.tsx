@@ -78,8 +78,8 @@ export function AlertsDashboard({ alerts, connected, marketContext, initialFilte
 
     <section className="alerts-controls" aria-label="Filter alerts">
       <div className="alerts-filter-row">
-        <div className="alerts-tabs" role="tablist" aria-label="Alert status">
-          {filters.map((item) => <button key={item.id} type="button" role="tab" aria-selected={filter === item.id} onClick={() => setFilter(item.id)}>{item.label}<span>{counts[item.id]}</span></button>)}
+        <div className="alerts-tabs" role="group" aria-label="Filter by alert status">
+          {filters.map((item) => <button key={item.id} type="button" aria-pressed={filter === item.id} onClick={() => setFilter(item.id)}>{item.label}<span>{counts[item.id]}</span></button>)}
         </div>
         <label className="alerts-search"><Search size={16} aria-hidden="true"/><span className="sr-only">Search alerts</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search alerts…" /></label>
       </div>
