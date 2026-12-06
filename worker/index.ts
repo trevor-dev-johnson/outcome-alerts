@@ -1,7 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
 import { requireServerEnv } from "@/lib/env";
-import { fetchMarkets } from "@/lib/hyperliquid/client";
-import { OBSERVATION_BUCKET_MS } from "@/lib/movers";
 import { AlertEvaluator } from "./alerts";
 import { getAlertDeliveryMode, getAlertSyncInterval, getRadarDeliveryConfig, getWorkerShutdownTimeout } from "./config";
 import { getSourceCommit, WorkerHealthReporter } from "./health";
@@ -12,6 +10,9 @@ import { createTelegramBot } from "./telegram";
 import type { Market } from "@/lib/types";
 import { RadarEngine, createRadarStore } from "./radar";
 import { checkWorkerSchemaCompatibility } from "./schema";
+import { QualifiedMarketPipeline } from "./price-pipeline";
+
+const QUALIFIED_SNAPSHOT_INTERVAL_MS = 30_000;
 
 async function main() {
   const supabase = createClient(requireServerEnv("NEXT_PUBLIC_SUPABASE_URL"), requireServerEnv("SUPABASE_SERVICE_ROLE_KEY"), { auth:{ persistSession:false, autoRefreshToken:false } });
@@ -30,26 +31,34 @@ async function main() {
   const radarConfig = getRadarDeliveryConfig();
   const radarOn = deliveryMode === "active" && radarConfig.enabled;
   let recordedMarkets: Market[] = [];
+  const prices = new QualifiedMarketPipeline();
   const radar = radarOn ? new RadarEngine(createRadarStore(supabase),
     (chat, text, signal) => bot.api.sendMessage(chat, text, { link_preview_options: { is_disabled: true } },
       signal as unknown as Parameters<typeof bot.api.sendMessage>[3]), true, Date.now, {},
     radarConfig.mode === "canary" ? { mode: "canary", userIds: radarConfig.userIds } : { mode: "global" }) : null;
-  const history = new MarketHistoryRecorder(createSupabaseMarketHistoryStore(supabase), radarOn ? async () => {
-    recordedMarkets = await fetchMarkets();
+  const loadQualifiedMarkets = async () => {
+    await prices.refreshCatalog();
+    recordedMarkets = prices.qualifiedMarkets();
     return recordedMarkets;
-  } : fetchMarkets);
-  const stream = new HyperliquidStream(process.env.HYPERLIQUID_WS_URL ?? "wss://api.hyperliquid.xyz/ws", (coin, price) => {
+  };
+  const history = new MarketHistoryRecorder(createSupabaseMarketHistoryStore(supabase), loadQualifiedMarkets);
+  const stream = new HyperliquidStream(process.env.HYPERLIQUID_WS_URL ?? "wss://api.hyperliquid.xyz/ws", async (quote) => {
     health.recordObservation();
-    return evaluator.onPrice(coin, price);
+    const update = prices.updateQuote(quote);
+    if (!update) return;
+    health.recordQualifiedObservation();
+    await Promise.all([
+      evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, { allowCrossing: update.continuous }),
+      evaluator.onPrice(update.market.noCoin, update.price.noProbability, { allowCrossing: update.continuous }),
+    ]);
   });
   const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
     alertSyncIntervalMs: getAlertSyncInterval(),
-    historyIntervalMs: OBSERVATION_BUCKET_MS,
+    historyIntervalMs: QUALIFIED_SNAPSHOT_INTERVAL_MS,
     shutdownTimeoutMs: getWorkerShutdownTimeout(),
     deliveryMode,
-    // Phase 2A cannot yet persist qualification provenance. Keep ingestion off
-    // rather than representing unqualified observations as trustworthy history.
-    historyEnabled: false,
+    historyEnabled: schemaCompatibility === "compatible",
+    additionalCoins: () => prices.coins(),
     health,
     radar: radar ? { run: () => radar.run(recordedMarkets), stop: () => radar.stop() } : undefined,
   });

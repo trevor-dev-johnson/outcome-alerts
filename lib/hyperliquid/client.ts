@@ -1,5 +1,6 @@
 import { unstable_cache } from "next/cache";
 import type { Market, MarketCategory, MarketSnapshot } from "@/lib/types";
+import { createPublicClient } from "@/lib/supabase/public";
 
 const API_URL = process.env.HYPERLIQUID_API_URL ?? "https://api.hyperliquid.xyz";
 export const MARKET_CACHE_SECONDS = 5;
@@ -197,7 +198,6 @@ function supportedOutcomeItems(items: OutcomeMetaItem[]) {
 
 function assembleMarkets(
   metadata: { outcomes?: OutcomeMetaItem[]; questions?: OutcomeQuestion[] },
-  mids: Record<string, string>,
 ) {
   const startedAt = performance.now();
   const questionByOutcome = new Map<number, OutcomeQuestion>();
@@ -210,8 +210,6 @@ function assembleMarkets(
       const noIndex = Math.max(1, item.sideSpecs?.findIndex((side) => side.name?.toUpperCase() === "NO") ?? 1);
       const yesCoin = sideCoin(id, yesIndex);
       const noCoin = sideCoin(id, noIndex);
-      const yes = mids[yesCoin] ? Number(mids[yesCoin]) : null;
-      const no = mids[noCoin] ? Number(mids[noCoin]) : yes == null ? null : 1 - yes;
       return {
         id,
         name: normalizeMarketName(item, questionByOutcome.get(Number(id))),
@@ -222,8 +220,8 @@ function assembleMarkets(
         protocolNative: isProtocolNativeOutcome(item),
         yesCoin,
         noCoin,
-        yesPrice: Number.isFinite(yes) ? yes : null,
-        noPrice: Number.isFinite(no) ? no : null,
+        yesPrice: null,
+        noPrice: null,
         closesAt: item.endTime ? new Date(item.endTime).toISOString() : null,
       } satisfies Market;
     });
@@ -232,14 +230,6 @@ function assembleMarkets(
     marketCount: markets.length,
   });
   return markets;
-}
-
-async function fetchMarketInputs() {
-  const [metadata, mids] = await Promise.all([
-    info<{ outcomes?: OutcomeMetaItem[]; questions?: OutcomeQuestion[] }>("outcomeMeta", { type: "outcomeMeta" }),
-    info<Record<string, string>>("allMids", { type: "allMids" }),
-  ]);
-  return { metadata, markets: assembleMarkets(metadata, mids) };
 }
 
 export function aggregateOutcomeVolume24hUsd(
@@ -281,35 +271,97 @@ export function outcomeVolume24hUsdByMarket(
   return volumes;
 }
 
-export async function fetchMarkets(): Promise<Market[]> {
-  return (await fetchMarketInputs()).markets;
+export async function fetchMarketCatalog(): Promise<Market[]> {
+  const metadata = await info<{ outcomes?: OutcomeMetaItem[]; questions?: OutcomeQuestion[] }>(
+    "outcomeMeta",
+    { type: "outcomeMeta" },
+  );
+  return assembleMarkets(metadata).map((market) => ({
+    ...market,
+    yesPrice: null,
+    noPrice: null,
+    priceQuality: "unverified",
+    priceProvenance: "legacy-unverified",
+    priceObservedAt: null,
+  }));
 }
 
 export const previewMarkets: Market[] = [
-  { id: "1042", name: "Will BTC trade above $150,000 by December 31?", category: "Crypto", yesCoin: "#10420", noCoin: "#10421", yesPrice: 0.714, noPrice: 0.286, closesAt: "2026-12-31T23:59:59Z" },
-  { id: "1048", name: "Will ETH outperform BTC this quarter?", category: "Crypto", yesCoin: "#10480", noCoin: "#10481", yesPrice: 0.438, noPrice: 0.562, closesAt: "2026-09-30T23:59:59Z" },
-  { id: "1051", name: "Will the Fed cut rates at its next meeting?", category: "Economics", yesCoin: "#10510", noCoin: "#10511", yesPrice: 0.623, noPrice: 0.377, closesAt: "2026-11-04T18:00:00Z" },
-  { id: "1059", name: "Will SOL close the month above $250?", category: "Crypto", yesCoin: "#10590", noCoin: "#10591", yesPrice: 0.291, noPrice: 0.709, closesAt: "2026-09-30T23:59:59Z" },
+  { id: "1042", name: "Will BTC trade above $150,000 by December 31?", category: "Crypto", yesCoin: "#10420", noCoin: "#10421", yesPrice: null, noPrice: null, priceQuality: "unverified", priceProvenance: "legacy-unverified", closesAt: "2026-12-31T23:59:59Z" },
+  { id: "1048", name: "Will ETH outperform BTC this quarter?", category: "Crypto", yesCoin: "#10480", noCoin: "#10481", yesPrice: null, noPrice: null, priceQuality: "unverified", priceProvenance: "legacy-unverified", closesAt: "2026-09-30T23:59:59Z" },
+  { id: "1051", name: "Will the Fed cut rates at its next meeting?", category: "Economics", yesCoin: "#10510", noCoin: "#10511", yesPrice: null, noPrice: null, priceQuality: "unverified", priceProvenance: "legacy-unverified", closesAt: "2026-11-04T18:00:00Z" },
+  { id: "1059", name: "Will SOL close the month above $250?", category: "Crypto", yesCoin: "#10590", noCoin: "#10591", yesPrice: null, noPrice: null, priceQuality: "unverified", priceProvenance: "legacy-unverified", closesAt: "2026-09-30T23:59:59Z" },
 ];
 
 type LiveMarketSnapshot = Omit<MarketSnapshot, "source"> & { source: "live" };
 
 async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
-  const { metadata, markets: normalizedMarkets } = await fetchMarketInputs();
-  let markets = normalizedMarkets;
-  if (!markets.length) throw new Error("Hyperliquid returned no active outcome markets");
+  type Row = {
+    snapshot_observed_at: string;
+    market_id: string;
+    market_name: string;
+    yes_coin: string;
+    no_coin: string;
+    category: MarketCategory | null;
+    venue: string | null;
+    protocol_native: boolean;
+    closes_at: string | null;
+    yes_probability: number | string;
+    no_probability: number | string;
+    price_observed_at: string;
+    provenance: Market["priceProvenance"];
+    yes_best_bid: number | string | null;
+    yes_best_ask: number | string | null;
+    no_best_bid: number | string | null;
+    no_best_ask: number | string | null;
+    max_spread: number | string;
+  };
+  const { data, error } = await createPublicClient().rpc("read_qualified_market_snapshot", {
+    p_max_age_seconds: Math.floor(MARKET_SNAPSHOT_MAX_AGE_MS / 1_000),
+  });
+  if (error) throw error;
+  const rows = (data ?? []) as Row[];
+  if (!rows.length) throw new Error("No fresh qualified market snapshot is available");
+  const fetchedAt = rows[0].snapshot_observed_at;
+  if (rows.some((row) => row.snapshot_observed_at !== fetchedAt)) {
+    throw new Error("Qualified market snapshot contains mixed batches");
+  }
+  let markets: Market[] = rows.map((row) => ({
+    id: row.market_id,
+    name: row.market_name,
+    category: row.category ?? undefined,
+    venue: row.venue ?? undefined,
+    protocolNative: row.protocol_native,
+    yesCoin: row.yes_coin,
+    noCoin: row.no_coin,
+    yesPrice: Number(row.yes_probability),
+    noPrice: Number(row.no_probability),
+    priceQuality: "qualified",
+    priceProvenance: row.provenance,
+    priceObservedAt: row.price_observed_at,
+    yesBestBid: row.yes_best_bid == null ? null : Number(row.yes_best_bid),
+    yesBestAsk: row.yes_best_ask == null ? null : Number(row.yes_best_ask),
+    noBestBid: row.no_best_bid == null ? null : Number(row.no_best_bid),
+    noBestAsk: row.no_best_ask == null ? null : Number(row.no_best_ask),
+    maxSpread: Number(row.max_spread),
+    closesAt: row.closes_at,
+  }));
   let volume24hUsd: number | null = null;
   try {
     const [, contexts] = await info<[unknown, SpotAssetContext[]]>("spotMetaAndAssetCtxs", { type: "spotMetaAndAssetCtxs" });
-    const volumes = outcomeVolume24hUsdByMarket(markets, metadata.outcomes ?? [], contexts);
-    if (volumes) {
-      markets = markets.map((market) => ({ ...market, volume24hUsd: volumes.get(market.id) ?? null }));
-      volume24hUsd = [...volumes.values()].reduce((total, volume) => total + volume, 0);
-    }
+    const contextByCoin = new Map(contexts.map((context) => [context.coin, context]));
+    const volumes = new Map(markets.map((market) => {
+      const yes = Number(contextByCoin.get(market.yesCoin)?.dayNtlVlm);
+      const no = Number(contextByCoin.get(market.noCoin)?.dayNtlVlm);
+      return [market.id, Number.isFinite(yes) && yes >= 0 && Number.isFinite(no) && no >= 0 ? yes + no : null] as const;
+    }));
+    markets = markets.map((market) => ({ ...market, volume24hUsd: volumes.get(market.id) }));
+    const known = [...volumes.values()].filter((value): value is number => value != null);
+    volume24hUsd = known.length === markets.length ? known.reduce((total, volume) => total + volume, 0) : null;
   } catch (error) {
     console.error("hip4_volume_fetch_failed", { error: error instanceof Error ? error.message : String(error) });
   }
-  return { markets, source: "live", fetchedAt: new Date().toISOString(), volume24hUsd };
+  return { markets, source: "live", fetchedAt, volume24hUsd };
 }
 
 const loadCachedLiveMarketSnapshot = unstable_cache(
@@ -392,7 +444,18 @@ export async function getMarketsWithFallback(): Promise<MarketSnapshot> {
       source,
       marketCount: snapshot.markets.length,
     });
-    return { ...snapshot, source };
+    return source === "live"
+      ? { ...snapshot, source }
+      : {
+          ...snapshot,
+          source,
+          markets: snapshot.markets.map((market) => ({
+            ...market,
+            yesPrice: null,
+            noPrice: null,
+            priceQuality: "unverified",
+          })),
+        };
   } catch (error) {
     console.error("market_fetch_failed", { error: error instanceof Error ? error.message : String(error) });
     console.info("public_market_snapshot_timing", {

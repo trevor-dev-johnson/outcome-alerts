@@ -116,9 +116,12 @@ export class AlertEvaluator {
     return new Set([...next.values()].map(coinFor).filter((coin) => !coin.includes("NaN")));
   }
 
-  async onPrice(coin: string, currentPrice: number) {
+  async onPrice(coin: string, currentPrice: number, options: { allowCrossing?: boolean } = {}) {
     if (this.shuttingDown || !this.deliveryEnabled()) return;
     const matching = [...this.alerts.values()].filter((alert) => coinFor(alert) === coin);
+    if (options.allowCrossing === false) {
+      for (const alert of matching) alert.last_observed_price = null;
+    }
     const operation = Promise.allSettled(
       matching.map((alert) => this.evaluateOne(alert, currentPrice)),
     ).then(() => undefined);

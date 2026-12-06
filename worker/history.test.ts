@@ -18,6 +18,14 @@ function activeMarket(overrides: Partial<Market> = {}): Market {
     noCoin: "#1011",
     yesPrice: 0.62,
     noPrice: 0.38,
+    priceQuality: "qualified",
+    priceProvenance: "hyperliquid-bbo-dual",
+    priceObservedAt: "2026-09-30T12:01:55.000Z",
+    yesBestBid: 0.61,
+    yesBestAsk: 0.63,
+    noBestBid: 0.37,
+    noBestAsk: 0.39,
+    maxSpread: 0.02,
     closesAt: "2026-10-01T00:00:00.000Z",
     ...overrides,
   };
@@ -64,20 +72,37 @@ describe("market history recorder", () => {
     expect([...store.rows.values()]).toEqual([{
       market_id: "101",
       bucket_at: "2026-09-30T12:00:00.000Z",
-      observed_at: "2026-09-30T12:02:00.000Z",
+      observed_at: "2026-09-30T12:01:55.000Z",
       yes_probability: 0.62,
+      quality_status: "qualified",
+      provenance: "hyperliquid-bbo-dual",
+      yes_best_bid: 0.61,
+      yes_best_ask: 0.63,
+      no_best_bid: 0.37,
+      no_best_ask: 0.39,
+      max_spread: 0.02,
     }]);
     expect(store.snapshots).toEqual([{
       observedAt: "2026-09-30T12:02:00.000Z",
       rows: [{
         market_id: "101",
         market_name: "Active market",
+        yes_coin: "#1010",
+        no_coin: "#1011",
         category: null,
         venue: null,
         protocol_native: false,
         closes_at: "2026-10-01T00:00:00.000Z",
         yes_probability: 0.62,
         no_probability: 0.38,
+        price_observed_at: "2026-09-30T12:01:55.000Z",
+        quality_status: "qualified",
+        provenance: "hyperliquid-bbo-dual",
+        yes_best_bid: 0.61,
+        yes_best_ask: 0.63,
+        no_best_bid: 0.37,
+        no_best_ask: 0.39,
+        max_spread: 0.02,
       }],
     }]);
   });
@@ -112,7 +137,9 @@ describe("market history recorder", () => {
   it("prunes at the retention boundary no more than hourly", async () => {
     let now = NOW;
     const store = new MemoryStore();
-    const recorder = new MarketHistoryRecorder(store, async () => [activeMarket()], {
+    const recorder = new MarketHistoryRecorder(store, async () => [activeMarket({
+      priceObservedAt: new Date(now - 5_000).toISOString(),
+    })], {
       now: () => now,
       retry: noRetry,
       retentionMs: 48 * 60 * 60_000,
@@ -140,6 +167,13 @@ describe("market history recorder", () => {
       bucket_at: "2026-09-30T12:00:00.000Z",
       observed_at: "2026-09-30T12:02:00.000Z",
       yes_probability: 0.62,
+      quality_status: "qualified",
+      provenance: "hyperliquid-bbo-dual",
+      yes_best_bid: 0.61,
+      yes_best_ask: 0.63,
+      no_best_bid: 0.37,
+      no_best_ask: 0.39,
+      max_spread: 0.02,
     }];
 
     await store.insertBucket(rows);
@@ -152,12 +186,22 @@ describe("market history recorder", () => {
     const snapshotRows: CurrentMarketSnapshotRow[] = [{
       market_id: "101",
       market_name: "Active market",
+      yes_coin: "#1010",
+      no_coin: "#1011",
       category: "Sports",
       venue: "out",
       protocol_native: false,
       closes_at: "2026-10-01T00:00:00.000Z",
       yes_probability: 0.62,
       no_probability: 0.38,
+      price_observed_at: "2026-09-30T12:01:55.000Z",
+      quality_status: "qualified",
+      provenance: "hyperliquid-bbo-dual",
+      yes_best_bid: 0.61,
+      yes_best_ask: 0.63,
+      no_best_bid: 0.37,
+      no_best_ask: 0.39,
+      max_spread: 0.02,
     }];
     await store.publishCurrentSnapshot("2026-09-30T12:02:00.000Z", snapshotRows);
     expect(rpc).toHaveBeenCalledWith("publish_market_current_snapshot", {

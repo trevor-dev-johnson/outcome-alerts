@@ -18,6 +18,7 @@ type RuntimeOptions = {
   deliveryMode: AlertDeliveryMode;
   historyEnabled: boolean;
   health: Pick<WorkerHealthReporter, "start" | "stop">;
+  additionalCoins?: () => Iterable<string>;
   exit?: (code: number) => void;
   radar?: { run: () => Promise<void>; stop: () => void };
 };
@@ -39,6 +40,7 @@ export class WorkerRuntime {
   private botPolling: Promise<void> | null = null;
   private shutdownPromise: Promise<void> | null = null;
   private readonly exit: (code: number) => void;
+  private alertCoins = new Set<string>();
 
   constructor(
     private readonly evaluator: RuntimeEvaluator,
@@ -58,8 +60,10 @@ export class WorkerRuntime {
     await Promise.all(startup);
     if (!this.acceptingWork) return;
 
-    if (this.options.deliveryMode === "active") {
+    if (this.options.deliveryMode === "active" || this.options.historyEnabled) {
       this.stream.start();
+    }
+    if (this.options.deliveryMode === "active") {
       this.alertTimer = setInterval(() => { void this.syncAlerts(); }, this.options.alertSyncIntervalMs);
     }
     if (this.options.historyEnabled) {
@@ -91,7 +95,8 @@ export class WorkerRuntime {
   private syncAlerts() {
     return this.runTracked("alert_sync", async () => {
       const coins = await this.evaluator.refresh();
-      if (this.acceptingWork) this.stream.setCoins(coins);
+      this.alertCoins = coins;
+      this.updateStreamCoins();
     });
   }
 
@@ -99,6 +104,7 @@ export class WorkerRuntime {
     return this.runTracked("market_history", async () => {
       const result = await this.history.record();
       console.info("market_history_recorded", result);
+      this.updateStreamCoins();
       if (this.acceptingWork && result.inserted > 0 && this.options.radar) {
         // Track for shutdown, but do not hold up WebSocket/polling startup.
         const radar = this.options.radar;
@@ -108,6 +114,13 @@ export class WorkerRuntime {
         });
       }
     });
+  }
+
+  private updateStreamCoins() {
+    if (!this.acceptingWork) return;
+    const coins = new Set(this.alertCoins);
+    for (const coin of this.options.additionalCoins?.() ?? []) coins.add(coin);
+    this.stream.setCoins(coins);
   }
 
   private async shutdown(signal: "SIGINT" | "SIGTERM") {

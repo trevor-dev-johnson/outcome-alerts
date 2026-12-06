@@ -57,32 +57,32 @@ describe("Hyperliquid alert price stream", () => {
     vi.useRealTimers();
   });
 
-  it("evaluates loaded-alert prices directly from WebSocket messages", () => {
-    const onPrice = vi.fn();
-    const stream = new HyperliquidStream("wss://example.test/ws", onPrice);
+  it("forwards timestamped two-sided BBO observations without midpoint fallbacks", () => {
+    const onQuote = vi.fn();
+    const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
     stream.setCoins(["#1010"]);
     stream.start();
 
     const socket = websocketState.instances[0];
     socket.emit("open");
     socket.emit("message", JSON.stringify({
-      channel: "activeAssetCtx",
-      data: { coin: "#1010", ctx: { midPx: "0.61" } },
+      channel: "bbo",
+      data: { coin: "#1010", time: 1_800_000_000_000, bbo: [{ px: "0.60", sz: "10" }, { px: "0.62", sz: "11" }] },
     }));
 
-    expect(onPrice).toHaveBeenCalledOnce();
-    expect(onPrice).toHaveBeenCalledWith("#1010", 0.61);
+    expect(onQuote).toHaveBeenCalledOnce();
+    expect(onQuote).toHaveBeenCalledWith({ coin: "#1010", observedAt: 1_800_000_000_000, bestBid: 0.6, bestAsk: 0.62 });
     expect(socket.sent).toContain(JSON.stringify({
       method: "subscribe",
-      subscription: { type: "activeAssetCtx", coin: "#1010" },
+      subscription: { type: "bbo", coin: "#1010" },
     }));
 
     stream.stop();
   });
 
   it("sends one application heartbeat every 50 seconds and ignores pong messages", () => {
-    const onPrice = vi.fn();
-    const stream = new HyperliquidStream("wss://example.test/ws", onPrice);
+    const onQuote = vi.fn();
+    const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
     stream.start();
 
     const socket = websocketState.instances[0];
@@ -95,7 +95,7 @@ describe("Hyperliquid alert price stream", () => {
     expect(socket.sent).toEqual([JSON.stringify({ method: "ping" })]);
 
     socket.emit("message", JSON.stringify({ channel: "pong" }));
-    expect(onPrice).not.toHaveBeenCalled();
+    expect(onQuote).not.toHaveBeenCalled();
 
     stream.stop();
     expect(vi.getTimerCount()).toBe(0);
@@ -103,8 +103,8 @@ describe("Hyperliquid alert price stream", () => {
 
   it("replaces the heartbeat on reconnect and restores each subscription once", () => {
     vi.spyOn(Math, "random").mockReturnValue(0);
-    const onPrice = vi.fn();
-    const stream = new HyperliquidStream("wss://example.test/ws", onPrice);
+    const onQuote = vi.fn();
+    const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
     stream.setCoins(["#1010", "#1011"]);
     stream.start();
     stream.start();
@@ -113,8 +113,8 @@ describe("Hyperliquid alert price stream", () => {
     const firstSocket = websocketState.instances[0];
     firstSocket.emit("open");
     expect(firstSocket.sent).toEqual([
-      JSON.stringify({ method: "subscribe", subscription: { type: "activeAssetCtx", coin: "#1010" } }),
-      JSON.stringify({ method: "subscribe", subscription: { type: "activeAssetCtx", coin: "#1011" } }),
+      JSON.stringify({ method: "subscribe", subscription: { type: "bbo", coin: "#1010" } }),
+      JSON.stringify({ method: "subscribe", subscription: { type: "bbo", coin: "#1011" } }),
     ]);
 
     firstSocket.emit("close", 1006);
@@ -126,8 +126,8 @@ describe("Hyperliquid alert price stream", () => {
     secondSocket.emit("open");
     expect(vi.getTimerCount()).toBe(1);
     expect(secondSocket.sent).toEqual([
-      JSON.stringify({ method: "subscribe", subscription: { type: "activeAssetCtx", coin: "#1010" } }),
-      JSON.stringify({ method: "subscribe", subscription: { type: "activeAssetCtx", coin: "#1011" } }),
+      JSON.stringify({ method: "subscribe", subscription: { type: "bbo", coin: "#1010" } }),
+      JSON.stringify({ method: "subscribe", subscription: { type: "bbo", coin: "#1011" } }),
     ]);
 
     vi.advanceTimersByTime(HYPERLIQUID_HEARTBEAT_INTERVAL_MS);
@@ -135,13 +135,29 @@ describe("Hyperliquid alert price stream", () => {
     expect(secondSocket.sent.filter((message) => message === JSON.stringify({ method: "ping" }))).toHaveLength(1);
 
     secondSocket.emit("message", JSON.stringify({
-      channel: "activeAssetCtx",
-      data: { coin: "#1010", ctx: { midPx: "0.62" } },
+      channel: "bbo",
+      data: { coin: "#1010", time: 1_800_000_000_000, bbo: [{ px: "0.61", sz: "3" }, { px: "0.63", sz: "4" }] },
     }));
-    expect(onPrice).toHaveBeenCalledOnce();
-    expect(onPrice).toHaveBeenCalledWith("#1010", 0.62);
+    expect(onQuote).toHaveBeenCalledOnce();
+    expect(onQuote).toHaveBeenCalledWith({ coin: "#1010", observedAt: 1_800_000_000_000, bestBid: 0.61, bestAsk: 0.63 });
 
     stream.stop();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("preserves one-sided books as unknown levels and ignores legacy asset contexts", () => {
+    const onQuote = vi.fn();
+    const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    socket.emit("message", JSON.stringify({ channel: "activeAssetCtx", data: { coin: "#1010", ctx: { midPx: "0.50" } } }));
+    socket.emit("message", JSON.stringify({
+      channel: "bbo",
+      data: { coin: "#1010", time: 1_800_000_000_000, bbo: [{ px: "0.01", sz: "0" }, null] },
+    }));
+    expect(onQuote).toHaveBeenCalledOnce();
+    expect(onQuote).toHaveBeenCalledWith({ coin: "#1010", observedAt: 1_800_000_000_000, bestBid: null, bestAsk: null });
+    stream.stop();
   });
 });

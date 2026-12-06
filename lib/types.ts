@@ -16,6 +16,14 @@ export interface Market {
   noCoin: string;
   yesPrice: number | null;
   noPrice: number | null;
+  priceQuality?: "qualified" | "unverified";
+  priceProvenance?: "hyperliquid-bbo-yes" | "hyperliquid-bbo-no" | "hyperliquid-bbo-dual" | "legacy-unverified";
+  priceObservedAt?: string | null;
+  yesBestBid?: number | null;
+  yesBestAsk?: number | null;
+  noBestBid?: number | null;
+  noBestAsk?: number | null;
+  maxSpread?: number | null;
   volume24hUsd?: number | null;
   closesAt?: string | null;
 }

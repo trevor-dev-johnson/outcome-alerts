@@ -5,11 +5,21 @@ export async function checkWorkerSchemaCompatibility(
   supabase: SupabaseClient,
 ): Promise<SchemaCompatibilityStatus> {
   try {
-    const [alerts, claims] = await Promise.all([
+    const [alerts, claims, observations, current] = await Promise.all([
       supabase.from("alerts").select("id,arm_generation,last_observed_price", { head: true }).limit(0),
       supabase.from("alert_delivery_claims").select("alert_id,arm_generation", { head: true }).limit(0),
+      supabase.from("market_probability_observations").select(
+        "market_id,quality_status,provenance,yes_best_bid,yes_best_ask,no_best_bid,no_best_ask,max_spread",
+        { head: true },
+      ).limit(0),
+      supabase.from("market_current_snapshot_markets").select(
+        "market_id,yes_coin,no_coin,price_observed_at,quality_status,provenance,yes_best_bid,yes_best_ask,no_best_bid,no_best_ask,max_spread",
+        { head: true },
+      ).limit(0),
     ]);
-    return alerts.error || claims.error ? "incompatible" : "compatible";
+    return alerts.error || claims.error || observations.error || current.error
+      ? "incompatible"
+      : "compatible";
   } catch {
     return "unknown";
   }

@@ -447,6 +447,21 @@ describe("AlertEvaluator delivery claims", () => {
 });
 
 describe("AlertEvaluator baseline persistence", () => {
+  it("seeds a new baseline without delivery after a qualified-price continuity gap", async () => {
+    const database = new FakeSupabase([alert({ last_observed_price: 0.4 })]);
+    const { evaluator, sendMessage } = setup(database);
+    await evaluator.refresh();
+
+    await evaluator.onPrice("#10", 0.6, { allowCrossing: false });
+
+    expect(database.claimCalls).toBe(0);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(database.alerts[0].last_observed_price).toBe(0.6);
+    await evaluator.onPrice("#10", 0.4);
+    await evaluator.onPrice("#10", 0.6);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("seeds a fresh baseline before evaluating after resumption", async () => {
     const database = new FakeSupabase([alert({ last_observed_price: 0.4 })]);
     const { evaluator, sendMessage } = setup(database, { requireFreshBaseline: true });

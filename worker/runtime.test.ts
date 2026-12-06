@@ -95,6 +95,30 @@ describe("WorkerRuntime graceful shutdown", () => {
     expect(health.stop).toHaveBeenCalledTimes(1);
   });
 
+  it("runs qualified history intake while delivery is suspended without refreshing alerts", async () => {
+    const polling = deferred<void>();
+    const evaluator = { refresh: vi.fn(), beginShutdown: vi.fn(), drain: vi.fn(async () => undefined) };
+    const stream = { setCoins: vi.fn(), start: vi.fn(), stop: vi.fn() };
+    const history = { record: vi.fn(async () => ({ inserted: 0, cleaned: false })) };
+    const bot = { start: vi.fn(() => polling.promise), stop: vi.fn(async () => { polling.resolve(); }) };
+    const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
+      alertSyncIntervalMs: 30_000,
+      historyIntervalMs: 300_000,
+      shutdownTimeoutMs: 20_000,
+      deliveryMode: "suspended",
+      historyEnabled: true,
+      additionalCoins: () => ["#530530", "#530531"],
+      health: { start: vi.fn(), stop: vi.fn() },
+      exit: vi.fn(),
+    });
+    await runtime.start();
+    expect(evaluator.refresh).not.toHaveBeenCalled();
+    expect(history.record).toHaveBeenCalledTimes(1);
+    expect(stream.setCoins).toHaveBeenCalledWith(new Set(["#530530", "#530531"]));
+    expect(stream.start).toHaveBeenCalledTimes(1);
+    await runtime.requestShutdown("SIGTERM");
+  });
+
   it("starts WebSocket and polling without awaiting Radar, but drains Radar on shutdown", async () => {
     const pending = deferred();
     const radar = { run: vi.fn(() => pending.promise), stop: vi.fn() };

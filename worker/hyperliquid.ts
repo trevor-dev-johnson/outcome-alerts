@@ -1,6 +1,7 @@
 import WebSocket from "ws";
+import type { BookQuote } from "@/lib/price-quality";
 
-type PriceHandler = (coin: string, price: number) => void | Promise<void>;
+type QuoteHandler = (quote: BookQuote) => void | Promise<void>;
 
 export const HYPERLIQUID_HEARTBEAT_INTERVAL_MS = 50_000;
 
@@ -14,7 +15,7 @@ export class HyperliquidStream {
 
   constructor(
     private readonly url: string,
-    private readonly onPrice: PriceHandler,
+    private readonly onQuote: QuoteHandler,
   ) {}
 
   start() {
@@ -86,19 +87,36 @@ export class HyperliquidStream {
 
   private send(method: "subscribe" | "unsubscribe", coin: string) {
     if (this.socket?.readyState !== WebSocket.OPEN) return;
-    this.socket.send(JSON.stringify({ method, subscription: { type: "activeAssetCtx", coin } }));
+    this.socket.send(JSON.stringify({ method, subscription: { type: "bbo", coin } }));
   }
 
   private handleMessage(raw: string) {
     try {
-      const message = JSON.parse(raw) as { channel?: string; data?: { coin?: string; ctx?: Record<string,string>; midPx?: string; markPx?: string } };
+      const message = JSON.parse(raw) as {
+        channel?: string;
+        data?: {
+          coin?: string;
+          time?: number;
+          bbo?: Array<{ px?: string; sz?: string } | null>;
+        };
+      };
       if (message.channel === "pong") {
         console.debug("hyperliquid_heartbeat_received");
         return;
       }
-      if (!["activeAssetCtx", "activeSpotAssetCtx"].includes(message.channel ?? "") || !message.data?.coin) return;
-      const price = Number(message.data.ctx?.midPx ?? message.data.midPx ?? message.data.ctx?.markPx ?? message.data.markPx);
-      if (Number.isFinite(price)) void this.onPrice(message.data.coin, price);
+      if (message.channel !== "bbo" || !message.data?.coin) return;
+      const [bid, ask] = message.data.bbo ?? [];
+      const parseLevel = (level: { px?: string; sz?: string } | null | undefined) => {
+        const price = Number(level?.px);
+        const size = Number(level?.sz);
+        return Number.isFinite(price) && Number.isFinite(size) && size > 0 ? price : null;
+      };
+      void this.onQuote({
+        coin: message.data.coin,
+        observedAt: Number(message.data.time),
+        bestBid: parseLevel(bid),
+        bestAsk: parseLevel(ask),
+      });
     } catch (error) { console.warn("hyperliquid_message_invalid", { error: error instanceof Error ? error.message : String(error) }); }
   }
 }

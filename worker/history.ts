@@ -13,17 +13,34 @@ export type MarketHistoryRow = {
   bucket_at: string;
   observed_at: string;
   yes_probability: number;
+  quality_status: "qualified";
+  provenance: Exclude<Market["priceProvenance"], "legacy-unverified" | undefined>;
+  yes_best_bid: number | null;
+  yes_best_ask: number | null;
+  no_best_bid: number | null;
+  no_best_ask: number | null;
+  max_spread: number;
 };
 
 export type CurrentMarketSnapshotRow = {
   market_id: string;
   market_name: string;
+  yes_coin: string;
+  no_coin: string;
   category: string | null;
   venue: string | null;
   protocol_native: boolean;
   closes_at: string | null;
   yes_probability: number;
   no_probability: number;
+  price_observed_at: string;
+  quality_status: "qualified";
+  provenance: Exclude<Market["priceProvenance"], "legacy-unverified" | undefined>;
+  yes_best_bid: number | null;
+  yes_best_ask: number | null;
+  no_best_bid: number | null;
+  no_best_ask: number | null;
+  max_spread: number;
 };
 
 export interface MarketHistoryStore {
@@ -99,35 +116,60 @@ export class MarketHistoryRecorder {
     const markets = await this.loadMarkets();
     const observedAtMs = this.now();
     const observedAt = new Date(observedAtMs).toISOString();
-    const bucketAt = new Date(bucketStart(observedAtMs)).toISOString();
     const rows: MarketHistoryRow[] = [];
     const snapshotRows: CurrentMarketSnapshotRow[] = [];
 
     for (const market of markets) {
-      if (market.yesPrice == null || market.noPrice == null) continue;
+      if (
+        market.priceQuality !== "qualified" ||
+        !market.priceProvenance || market.priceProvenance === "legacy-unverified" ||
+        !market.priceObservedAt || market.maxSpread == null ||
+        market.yesPrice == null || market.noPrice == null
+      ) continue;
       const probability = Number(market.yesPrice);
       const noProbability = Number(market.noPrice);
+      const priceObservedAtMs = Date.parse(market.priceObservedAt);
       if (
         !Number.isFinite(probability) || probability < 0 || probability > 1 ||
-        !Number.isFinite(noProbability) || noProbability < 0 || noProbability > 1
+        !Number.isFinite(noProbability) || noProbability < 0 || noProbability > 1 ||
+        !Number.isFinite(priceObservedAtMs) || priceObservedAtMs > observedAtMs ||
+        observedAtMs - priceObservedAtMs > 15_000 ||
+        !Number.isFinite(market.maxSpread)
       ) continue;
       const closesAt = market.closesAt ? Date.parse(market.closesAt) : Number.NaN;
       if (Number.isFinite(closesAt) && closesAt <= observedAtMs) continue;
       rows.push({
         market_id: market.id,
-        bucket_at: bucketAt,
-        observed_at: observedAt,
+        bucket_at: new Date(bucketStart(priceObservedAtMs)).toISOString(),
+        observed_at: market.priceObservedAt,
         yes_probability: probability,
+        quality_status: "qualified",
+        provenance: market.priceProvenance,
+        yes_best_bid: market.yesBestBid ?? null,
+        yes_best_ask: market.yesBestAsk ?? null,
+        no_best_bid: market.noBestBid ?? null,
+        no_best_ask: market.noBestAsk ?? null,
+        max_spread: market.maxSpread,
       });
       snapshotRows.push({
         market_id: market.id,
         market_name: market.name,
+        yes_coin: market.yesCoin,
+        no_coin: market.noCoin,
         category: market.category ?? null,
         venue: market.venue ?? null,
         protocol_native: market.protocolNative ?? false,
         closes_at: Number.isFinite(closesAt) ? new Date(closesAt).toISOString() : null,
         yes_probability: probability,
         no_probability: noProbability,
+        price_observed_at: market.priceObservedAt,
+        quality_status: "qualified",
+        provenance: market.priceProvenance,
+        yes_best_bid: market.yesBestBid ?? null,
+        yes_best_ask: market.yesBestAsk ?? null,
+        no_best_bid: market.noBestBid ?? null,
+        no_best_ask: market.noBestAsk ?? null,
+        max_spread: market.maxSpread,
       });
     }
 

@@ -49,6 +49,50 @@ vi.mock("next/cache", () => ({
   },
 }));
 
+vi.mock("@/lib/supabase/public", () => ({
+  createPublicClient: () => ({
+    rpc: async () => {
+      try {
+        const [metadataResponse, midsResponse] = await Promise.all([
+          fetch("https://api.hyperliquid.xyz/info", { method: "POST", body: JSON.stringify({ type: "outcomeMeta" }) }),
+          fetch("https://api.hyperliquid.xyz/info", { method: "POST", body: JSON.stringify({ type: "allMids" }) }),
+        ]);
+        if (!metadataResponse.ok || !midsResponse.ok) return { data: null, error: new Error("snapshot unavailable") };
+        const responseMetadata = await metadataResponse.json() as typeof metadata;
+        const responseMids = await midsResponse.json() as Record<string, string>;
+        const outcome = responseMetadata.outcomes.find((item) => item.status !== "resolved");
+        if (!outcome) return { data: [], error: null };
+        const id = String(outcome.outcome);
+        const yes = Number(responseMids[`#${id}0`]);
+        const no = Number(responseMids[`#${id}1`]);
+        const now = new Date(Date.now()).toISOString();
+        return { data: [{
+          snapshot_observed_at: now,
+          market_id: id,
+          market_name: "Will HYPE touch $100 by Oct 1, 2026?",
+          yes_coin: `#${id}0`,
+          no_coin: `#${id}1`,
+          category: "Crypto",
+          venue: null,
+          protocol_native: false,
+          closes_at: null,
+          yes_probability: yes,
+          no_probability: no,
+          price_observed_at: now,
+          provenance: "hyperliquid-bbo-dual",
+          yes_best_bid: yes - 0.01,
+          yes_best_ask: yes + 0.01,
+          no_best_bid: no - 0.01,
+          no_best_ask: no + 0.01,
+          max_spread: 0.02,
+        }], error: null };
+      } catch (error) {
+        return { data: null, error };
+      }
+    },
+  }),
+}));
+
 const metadata = {
   outcomes: [{
     outcome: 1209,
@@ -202,7 +246,9 @@ describe("public HIP-4 market snapshot cache", () => {
 
     vi.advanceTimersByTime(60_001);
     cacheState.returnStaleOnExpiry = true;
-    expect((await getMarketsWithFallback()).source).toBe("stale");
+    const stale = await getMarketsWithFallback();
+    expect(stale.source).toBe("stale");
+    expect(stale.markets[0]).toMatchObject({ yesPrice: null, noPrice: null, priceQuality: "unverified" });
   });
 
   it("does not label a transient upstream failure as live", async () => {
@@ -348,9 +394,9 @@ describe("public HIP-4 market snapshot cache", () => {
         : { ...mids, "#12100": "0.9", "#12101": "0.1" };
       return new Response(JSON.stringify(value), { status: 200, headers: { "content-type": "application/json" } });
     }));
-    const { fetchMarkets } = await importClient();
+    const { fetchMarketCatalog } = await importClient();
 
-    expect((await fetchMarkets()).map((market) => market.id)).toEqual(["1209"]);
+    expect((await fetchMarketCatalog()).map((market) => market.id)).toEqual(["1209"]);
   });
 });
 
@@ -573,8 +619,8 @@ describe("HIP-4 market search metadata", () => {
         headers: { "content-type": "application/json" },
       });
     }));
-    const { fetchMarkets } = await importClient();
-    const markets = await fetchMarkets();
+    const { fetchMarketCatalog } = await importClient();
+    const markets = await fetchMarketCatalog();
 
     expect(markets.find((market) => market.id === "1")).toMatchObject({
       name: "Will Detroit Pistons beat Boston Celtics?",

@@ -1,0 +1,80 @@
+import { fetchMarketCatalog } from "@/lib/hyperliquid/client";
+import { MAX_BOOK_AGE_MS, qualifyMarketPrice, type BookQuote, type QualifiedMarketPrice } from "@/lib/price-quality";
+import type { Market } from "@/lib/types";
+
+export type QualifiedMarketUpdate = {
+  market: Market;
+  price: QualifiedMarketPrice;
+  continuous: boolean;
+};
+
+export class QualifiedMarketPipeline {
+  private markets = new Map<string, Market>();
+  private marketIdByCoin = new Map<string, string>();
+  private quotes = new Map<string, BookQuote>();
+  private lastQualifiedAt = new Map<string, number>();
+
+  constructor(
+    private readonly loadCatalog: () => Promise<Market[]> = fetchMarketCatalog,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async refreshCatalog() {
+    const catalog = await this.loadCatalog();
+    const markets = new Map<string, Market>();
+    const marketIdByCoin = new Map<string, string>();
+    for (const market of catalog) {
+      if (!market.id || !market.yesCoin || !market.noCoin || market.yesCoin === market.noCoin) continue;
+      if (marketIdByCoin.has(market.yesCoin) || marketIdByCoin.has(market.noCoin)) continue;
+      markets.set(market.id, { ...market, yesPrice: null, noPrice: null });
+      marketIdByCoin.set(market.yesCoin, market.id);
+      marketIdByCoin.set(market.noCoin, market.id);
+    }
+    this.markets = markets;
+    this.marketIdByCoin = marketIdByCoin;
+    for (const coin of this.quotes.keys()) if (!marketIdByCoin.has(coin)) this.quotes.delete(coin);
+    for (const marketId of this.lastQualifiedAt.keys()) if (!markets.has(marketId)) this.lastQualifiedAt.delete(marketId);
+    return this.coins();
+  }
+
+  coins() {
+    return new Set(this.marketIdByCoin.keys());
+  }
+
+  updateQuote(quote: BookQuote): QualifiedMarketUpdate | null {
+    const marketId = this.marketIdByCoin.get(quote.coin);
+    if (!marketId) return null;
+    this.quotes.set(quote.coin, quote);
+    const market = this.markets.get(marketId);
+    if (!market) return null;
+    const price = qualifyMarketPrice(market, this.quotes, this.now());
+    if (price.quality !== "qualified") return null;
+    const previous = this.lastQualifiedAt.get(marketId);
+    const continuous = previous != null && price.observedAt >= previous && price.observedAt - previous <= MAX_BOOK_AGE_MS;
+    this.lastQualifiedAt.set(marketId, price.observedAt);
+    return { market, price, continuous };
+  }
+
+  qualifiedMarkets() {
+    const now = this.now();
+    const qualified: Market[] = [];
+    for (const market of this.markets.values()) {
+      const price = qualifyMarketPrice(market, this.quotes, now);
+      if (price.quality !== "qualified") continue;
+      qualified.push({
+        ...market,
+        yesPrice: price.yesProbability,
+        noPrice: price.noProbability,
+        priceQuality: "qualified",
+        priceProvenance: price.provenance,
+        priceObservedAt: new Date(price.observedAt).toISOString(),
+        yesBestBid: price.yesBestBid,
+        yesBestAsk: price.yesBestAsk,
+        noBestBid: price.noBestBid,
+        noBestAsk: price.noBestAsk,
+        maxSpread: price.maxSpread,
+      });
+    }
+    return qualified.sort((a, b) => a.id.localeCompare(b.id));
+  }
+}
