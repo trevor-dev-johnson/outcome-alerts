@@ -1,6 +1,8 @@
 import type { AlertEvaluator } from "./alerts";
 import type { HyperliquidStream } from "./hyperliquid";
 import type { MarketHistoryRecorder } from "./history";
+import type { AlertDeliveryMode } from "./config";
+import type { WorkerHealthReporter } from "./health";
 
 type RuntimeBot = {
   start(options: { onStart: (botInfo: { username: string }) => void }): Promise<void>;
@@ -13,6 +15,9 @@ type RuntimeOptions = {
   alertSyncIntervalMs: number;
   historyIntervalMs: number;
   shutdownTimeoutMs: number;
+  deliveryMode: AlertDeliveryMode;
+  historyEnabled: boolean;
+  health: Pick<WorkerHealthReporter, "start" | "stop">;
   exit?: (code: number) => void;
   radar?: { run: () => Promise<void>; stop: () => void };
 };
@@ -46,12 +51,20 @@ export class WorkerRuntime {
   }
 
   async start() {
-    await Promise.all([this.syncAlerts(), this.syncMarketHistory()]);
+    this.options.health.start();
+    const startup: Promise<void>[] = [];
+    if (this.options.deliveryMode === "active") startup.push(this.syncAlerts());
+    if (this.options.historyEnabled) startup.push(this.syncMarketHistory());
+    await Promise.all(startup);
     if (!this.acceptingWork) return;
 
-    this.stream.start();
-    this.alertTimer = setInterval(() => { void this.syncAlerts(); }, this.options.alertSyncIntervalMs);
-    this.historyTimer = setInterval(() => { void this.syncMarketHistory(); }, this.options.historyIntervalMs);
+    if (this.options.deliveryMode === "active") {
+      this.stream.start();
+      this.alertTimer = setInterval(() => { void this.syncAlerts(); }, this.options.alertSyncIntervalMs);
+    }
+    if (this.options.historyEnabled) {
+      this.historyTimer = setInterval(() => { void this.syncMarketHistory(); }, this.options.historyIntervalMs);
+    }
     this.botPolling = this.bot.start({
       onStart: ({ username }) => console.info("telegram_bot_started", { username }),
     }).catch((error) => {
@@ -106,6 +119,7 @@ export class WorkerRuntime {
     this.historyTimer = null;
 
     this.evaluator.beginShutdown();
+    this.options.health.stop();
     this.options.radar?.stop();
     this.stream.stop();
 

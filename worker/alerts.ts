@@ -15,6 +15,9 @@ interface AlertEvaluatorOptions {
   baselineRetryCooldownMs?: number;
   now?: () => number;
   createClaimId?: () => string;
+  deliveryEnabled?: () => boolean;
+  requireFreshBaseline?: boolean;
+  onDeliveryAttempt?: () => void;
 }
 function coinFor(alert: Alert) {
   const side = alert.outcome === "YES" ? 0 : 1;
@@ -37,6 +40,9 @@ export class AlertEvaluator {
   private readonly baselineRetryCooldownMs: number;
   private readonly now: () => number;
   private readonly createClaimId: () => string;
+  private readonly deliveryEnabled: () => boolean;
+  private readonly requireFreshBaseline: boolean;
+  private readonly onDeliveryAttempt: () => void;
 
   constructor(
     private readonly supabase: SupabaseClient,
@@ -48,6 +54,9 @@ export class AlertEvaluator {
     this.baselineRetryCooldownMs = options.baselineRetryCooldownMs ?? BASELINE_RETRY_COOLDOWN_MS;
     this.now = options.now ?? Date.now;
     this.createClaimId = options.createClaimId ?? randomUUID;
+    this.deliveryEnabled = options.deliveryEnabled ?? (() => true);
+    this.requireFreshBaseline = options.requireFreshBaseline ?? false;
+    this.onDeliveryAttempt = options.onDeliveryAttempt ?? (() => undefined);
   }
 
   private async request<T>(name: string, operation: () => PromiseLike<{ data: T; error: unknown }>) {
@@ -89,7 +98,9 @@ export class AlertEvaluator {
         ...alert,
         last_observed_price: sameGeneration
           ? existing.last_observed_price
-          : alert.last_observed_price,
+          : this.requireFreshBaseline
+            ? null
+            : alert.last_observed_price,
       });
       nextPersistedBaselines.set(alert.id, alert.last_observed_price);
       if (!sameGeneration) {
@@ -106,7 +117,7 @@ export class AlertEvaluator {
   }
 
   async onPrice(coin: string, currentPrice: number) {
-    if (this.shuttingDown) return;
+    if (this.shuttingDown || !this.deliveryEnabled()) return;
     const matching = [...this.alerts.values()].filter((alert) => coinFor(alert) === coin);
     const operation = Promise.allSettled(
       matching.map((alert) => this.evaluateOne(alert, currentPrice)),
@@ -125,7 +136,7 @@ export class AlertEvaluator {
   }
 
   private async evaluateOne(alert: Alert, currentPrice: number) {
-    if (this.shuttingDown) return;
+    if (this.shuttingDown || !this.deliveryEnabled()) return;
     const previousPrice = alert.last_observed_price;
     const crossed = didCrossThreshold({ operator: alert.operator, previousPrice, currentPrice, threshold: alert.threshold });
 
@@ -149,6 +160,7 @@ export class AlertEvaluator {
             armGeneration: alert.arm_generation,
           });
           phase = "telegram";
+          this.onDeliveryAttempt();
           await sendAlert(this.bot, String(chatId), alert, currentPrice);
           phase = "completion";
           const completed = await this.request("alert_delivery_complete", () =>

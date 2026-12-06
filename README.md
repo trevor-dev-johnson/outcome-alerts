@@ -46,8 +46,9 @@ Create a second service from the same repository. `railway.json` starts `pnpm wo
 - `TELEGRAM_BOT_TOKEN`
 - `HYPERLIQUID_WS_URL` (optional)
 - `ALERT_SYNC_INTERVAL_MS` (optional)
+- `ALERT_DELIVERY_MODE` — only the exact value `active` enables alert evaluation and delivery; missing, blank, or malformed values are `suspended`
 
-Only one worker replica should run for the MVP. Multi-replica delivery would require a database-backed notification claim/outbox.
+The worker's database-backed generation claim retains delivery idempotency across replicas. A newly started active process seeds a current baseline before it can evaluate a crossing. During Phase 2A containment, market-history ingestion and Radar delivery remain disabled because observations do not yet carry a durable qualification/provenance status.
 
 The worker also records one shared YES midpoint per active HIP-4 market in each
 five-minute bucket for the public Movers page. Apply the market-history migration

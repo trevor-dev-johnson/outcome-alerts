@@ -2,10 +2,26 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_ALERT_SYNC_INTERVAL_MS,
   DEFAULT_WORKER_SHUTDOWN_TIMEOUT_MS,
+  getAlertDeliveryMode,
   getAlertSyncInterval,
   getRadarDeliveryConfig,
   getWorkerShutdownTimeout,
 } from "./config";
+
+describe("alert delivery mode", () => {
+  it("fails closed when missing or malformed", () => {
+    expect(getAlertDeliveryMode(undefined)).toBe("suspended");
+    expect(getAlertDeliveryMode("")).toBe("suspended");
+    expect(getAlertDeliveryMode("ACTIVE")).toBe("suspended");
+    expect(getAlertDeliveryMode(" active ")).toBe("suspended");
+    expect(getAlertDeliveryMode("unexpected")).toBe("suspended");
+  });
+
+  it("requires the exact active value", () => {
+    expect(getAlertDeliveryMode("active")).toBe("active");
+    expect(getAlertDeliveryMode("suspended")).toBe("suspended");
+  });
+});
 
 describe("alert synchronization interval", () => {
   it("defaults subscription and claim-state synchronization to 30 seconds", () => {

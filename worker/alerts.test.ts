@@ -176,6 +176,9 @@ function setup(database: FakeSupabase, options: {
   now?: () => number;
   maxAttempts?: number;
   sendMessage?: () => Promise<unknown>;
+  deliveryEnabled?: () => boolean;
+  requireFreshBaseline?: boolean;
+  onDeliveryAttempt?: () => void;
 } = {}) {
   const sendMessage = vi.fn(options.sendMessage ?? (async () => ({ message_id: 1 })));
   let claimNumber = 0;
@@ -185,6 +188,9 @@ function setup(database: FakeSupabase, options: {
     {
       now: options.now,
       createClaimId: () => `claim-${++claimNumber}`,
+      deliveryEnabled: options.deliveryEnabled,
+      requireFreshBaseline: options.requireFreshBaseline,
+      onDeliveryAttempt: options.onDeliveryAttempt,
       retry: {
         maxAttempts: options.maxAttempts ?? 4,
         baseDelayMs: 1,
@@ -211,6 +217,26 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("AlertEvaluator delivery claims", () => {
+  it("produces zero delivery side effects while suspended", async () => {
+    const database = new FakeSupabase([alert()]);
+    const onDeliveryAttempt = vi.fn();
+    const { evaluator, sendMessage } = setup(database, {
+      deliveryEnabled: () => false,
+      onDeliveryAttempt,
+    });
+    await evaluator.refresh();
+
+    await evaluator.onPrice("#10", 0.6);
+
+    expect(database.claimCalls).toBe(0);
+    expect(database.completeCalls).toBe(0);
+    expect(database.baselineUpdateCalls).toBe(0);
+    expect(database.alerts[0].status).toBe("active");
+    expect(database.alerts[0].last_observed_price).toBe(0.4);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(onDeliveryAttempt).not.toHaveBeenCalled();
+  });
+
   it("allows only one Telegram delivery for concurrent crossing events", async () => {
     const database = new FakeSupabase([alert()]);
     const { evaluator, sendMessage } = setup(database);
@@ -421,6 +447,22 @@ describe("AlertEvaluator delivery claims", () => {
 });
 
 describe("AlertEvaluator baseline persistence", () => {
+  it("seeds a fresh baseline before evaluating after resumption", async () => {
+    const database = new FakeSupabase([alert({ last_observed_price: 0.4 })]);
+    const { evaluator, sendMessage } = setup(database, { requireFreshBaseline: true });
+    await evaluator.refresh();
+
+    await evaluator.onPrice("#10", 0.6);
+
+    expect(database.claimCalls).toBe(0);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(database.alerts[0].last_observed_price).toBe(0.6);
+
+    await evaluator.onPrice("#10", 0.4);
+    await evaluator.onPrice("#10", 0.6);
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it("resets its in-memory baseline when disable and re-enable happen between syncs", async () => {
     const database = new FakeSupabase([alert()]);
     const { evaluator, sendMessage } = setup(database);

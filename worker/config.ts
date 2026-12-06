@@ -2,12 +2,18 @@ export const DEFAULT_ALERT_SYNC_INTERVAL_MS = 30_000;
 export const DEFAULT_WORKER_SHUTDOWN_TIMEOUT_MS = 20_000;
 export const MAX_WORKER_SHUTDOWN_TIMEOUT_MS = 120_000;
 
+export type AlertDeliveryMode = "suspended" | "active";
+
 export type RadarDeliveryConfig =
   | { enabled: false; mode: "disabled" }
   | { enabled: true; mode: "global" }
   | { enabled: true; mode: "canary"; userIds: ReadonlySet<string> };
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function getAlertDeliveryMode(value = process.env.ALERT_DELIVERY_MODE): AlertDeliveryMode {
+  return value === "active" ? "active" : "suspended";
+}
 
 export function getAlertSyncInterval(value = process.env.ALERT_SYNC_INTERVAL_MS) {
   return Number(value ?? DEFAULT_ALERT_SYNC_INTERVAL_MS);

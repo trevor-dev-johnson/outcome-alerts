@@ -36,14 +36,18 @@ function harness(options: {
     stop: vi.fn(async () => { polling.resolve(); }),
   };
   const exit = vi.fn();
+  const health = { start: vi.fn(), stop: vi.fn() };
   const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
     alertSyncIntervalMs: 30_000,
     historyIntervalMs: 300_000,
     shutdownTimeoutMs: 20_000,
+    deliveryMode: "active",
+    historyEnabled: true,
+    health,
     exit,
     radar: options.radar,
   });
-  return { runtime, evaluator, stream, history, bot, exit };
+  return { runtime, evaluator, stream, history, bot, health, exit };
 }
 
 beforeEach(() => {
@@ -59,6 +63,38 @@ afterEach(() => {
 });
 
 describe("WorkerRuntime graceful shutdown", () => {
+  it("starts no delivery or history work while suspended", async () => {
+    const polling = deferred<void>();
+    const evaluator = { refresh: vi.fn(), beginShutdown: vi.fn(), drain: vi.fn(async () => undefined) };
+    const stream = { setCoins: vi.fn(), start: vi.fn(), stop: vi.fn() };
+    const history = { record: vi.fn() };
+    const bot = {
+      start: vi.fn(() => polling.promise),
+      stop: vi.fn(async () => { polling.resolve(); }),
+    };
+    const health = { start: vi.fn(), stop: vi.fn() };
+    const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
+      alertSyncIntervalMs: 30_000,
+      historyIntervalMs: 300_000,
+      shutdownTimeoutMs: 20_000,
+      deliveryMode: "suspended",
+      historyEnabled: false,
+      health,
+      exit: vi.fn(),
+    });
+
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(600_000);
+
+    expect(evaluator.refresh).not.toHaveBeenCalled();
+    expect(stream.setCoins).not.toHaveBeenCalled();
+    expect(stream.start).not.toHaveBeenCalled();
+    expect(history.record).not.toHaveBeenCalled();
+    expect(health.start).toHaveBeenCalledTimes(1);
+    await runtime.requestShutdown("SIGTERM");
+    expect(health.stop).toHaveBeenCalledTimes(1);
+  });
+
   it("starts WebSocket and polling without awaiting Radar, but drains Radar on shutdown", async () => {
     const pending = deferred();
     const radar = { run: vi.fn(() => pending.promise), stop: vi.fn() };
