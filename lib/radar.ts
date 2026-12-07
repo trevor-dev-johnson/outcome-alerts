@@ -42,10 +42,14 @@ export function radarMatches(subscription: RadarSubscription, market: Market) {
 function validObservation(row: MarketProbabilityObservation) {
   const time = Date.parse(row.observed_at);
   const bucket = Date.parse(row.bucket_at);
+  const ingested = Date.parse(row.ingested_at);
+  const continuityStarted = Date.parse(row.continuity_started_at);
   const probability = Number(row.yes_probability);
-  return Number.isFinite(time) && bucket === bucketStart(time)
+  return Number.isFinite(time) && Number.isFinite(ingested) && Number.isFinite(continuityStarted)
+    && bucket === bucketStart(time) && continuityStarted <= time && time <= ingested && ingested - time <= 15_000
     && row.yes_probability !== null && row.yes_probability !== ""
-    && Number.isFinite(probability) && probability >= 0 && probability <= 1;
+    && Number.isFinite(probability) && probability >= 0 && probability <= 1
+    && new RegExp(`^hip4:${row.market_id}:[0-9a-f]{64}$`).test(row.market_identity_key);
 }
 
 export function radarMovement(
@@ -58,8 +62,10 @@ export function radarMovement(
     || current.market_identity_key !== baseline.market_identity_key) return null;
   const currentAt = Date.parse(current.observed_at);
   const baselineAt = Date.parse(baseline.observed_at);
+  const currentIngestedAt = Date.parse(current.ingested_at);
   const rule = MOVER_WINDOW_RULES[window];
-  if (currentAt > now || now - currentAt > RADAR_CURRENT_MAX_AGE_MS
+  if (currentAt > now || currentIngestedAt > now || now - currentAt > RADAR_CURRENT_MAX_AGE_MS
+    || current.continuity_started_at !== baseline.continuity_started_at
     || currentAt - baselineAt < OBSERVATION_BUCKET_MS / 2
     || current.bucket_at === baseline.bucket_at
     || Math.abs(currentAt - baselineAt - rule.durationMs) > rule.toleranceMs) return null;

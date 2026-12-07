@@ -240,17 +240,20 @@ function marketSearchTerms(item: OutcomeMetaItem, question: OutcomeQuestion | un
 }
 
 function identityKey(id: string, item: OutcomeMetaItem, question: OutcomeQuestion | undefined, sides: string[]) {
+  const semanticDescriptor = (value?: string) => Object.fromEntries(
+    Object.entries(parseDescriptor(value)).sort(([left], [right]) => left.localeCompare(right)),
+  );
   const canonical = JSON.stringify({
     outcome: id,
     name: item.name ?? "",
-    description: item.description ?? "",
+    descriptor: semanticDescriptor(item.description),
     venue: item.venue ?? "",
     quoteToken: item.quoteToken ?? "",
     sides,
     question: question ? {
       question: outcomeId(question.question) ?? "",
       name: question.name ?? "",
-      description: question.description ?? "",
+      descriptor: semanticDescriptor(question.description),
     } : null,
   });
   return `hip4:${id}:${createHash("sha256").update(canonical).digest("hex")}`;

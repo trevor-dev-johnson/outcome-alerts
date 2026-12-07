@@ -1,5 +1,5 @@
 import type { Market } from "@/lib/types";
-import { CURRENT_PRICE_MAX_AGE_MS } from "@/lib/freshness";
+import { CURRENT_PRICE_MAX_AGE_MS, QUALIFIED_BOOK_MAX_AGE_MS } from "@/lib/freshness";
 
 export const MOVER_WINDOWS = ["5m", "1h", "24h"] as const;
 export type MoverWindow = (typeof MOVER_WINDOWS)[number];
@@ -25,6 +25,8 @@ export type MarketProbabilityObservation = {
   market_identity_key: string;
   bucket_at: string;
   observed_at: string;
+  ingested_at: string;
+  continuity_started_at: string;
   yes_probability: number | string;
 };
 
@@ -87,11 +89,15 @@ export function calculateMovers({
 
   const { durationMs, toleranceMs } = MOVER_WINDOW_RULES[window];
   const targetAt = currentAt - durationMs;
-  const byMarket = new Map<string, MarketProbabilityObservation[]>();
+  const byMarket = new Map<string, MarketProbabilityObservation>();
+  const duplicateIdentities = new Set<string>();
   for (const observation of observations) {
-    const values = byMarket.get(observation.market_identity_key) ?? [];
-    values.push(observation);
-    byMarket.set(observation.market_identity_key, values);
+    if (byMarket.has(observation.market_identity_key)) {
+      byMarket.delete(observation.market_identity_key);
+      duplicateIdentities.add(observation.market_identity_key);
+    } else if (!duplicateIdentities.has(observation.market_identity_key)) {
+      byMarket.set(observation.market_identity_key, observation);
+    }
   }
 
   const movers: Mover[] = [];
@@ -102,21 +108,25 @@ export function calculateMovers({
     const closesAt = market.closesAt ? Date.parse(market.closesAt) : Number.NaN;
     if (Number.isFinite(closesAt) && closesAt <= currentAt) continue;
 
-    let historical: MarketProbabilityObservation | null = null;
-    let closestDistance = Number.POSITIVE_INFINITY;
     if (!market.identityKey) continue;
-    for (const candidate of byMarket.get(market.identityKey) ?? []) {
-      const candidateAt = Date.parse(candidate.observed_at);
-      const probability = finiteProbability(candidate.yes_probability);
-      if (!Number.isFinite(candidateAt) || probability == null) continue;
-      const distance = Math.abs(candidateAt - targetAt);
-      if (distance < closestDistance) {
-        historical = candidate;
-        closestDistance = distance;
-      }
-    }
-
-    if (!historical || closestDistance > toleranceMs) continue;
+    const historical = byMarket.get(market.identityKey);
+    const continuityStartedAt = Date.parse(market.priceContinuityStartedAt ?? "");
+    if (!historical || !Number.isFinite(continuityStartedAt) || continuityStartedAt > currentAt) continue;
+    const historicalAt = Date.parse(historical.observed_at);
+    const historicalIngestedAt = Date.parse(historical.ingested_at);
+    const historicalContinuityStartedAt = Date.parse(historical.continuity_started_at);
+    const historicalBucketAt = Date.parse(historical.bucket_at);
+    const closestDistance = Math.abs(historicalAt - targetAt);
+    if (
+      historical.market_id !== market.id || historical.market_identity_key !== market.identityKey ||
+      !new RegExp(`^hip4:${market.id}:[0-9a-f]{64}$`).test(market.identityKey) ||
+      !Number.isFinite(historicalAt) || !Number.isFinite(historicalIngestedAt) ||
+      !Number.isFinite(historicalContinuityStartedAt) || historicalBucketAt !== bucketStart(historicalAt) ||
+      historicalContinuityStartedAt !== continuityStartedAt || historicalAt < continuityStartedAt ||
+      historicalAt > historicalIngestedAt || historicalIngestedAt - historicalAt > QUALIFIED_BOOK_MAX_AGE_MS ||
+      historicalIngestedAt > currentAt ||
+      historicalAt >= currentAt || closestDistance > toleranceMs
+    ) continue;
     const historicalProbability = finiteProbability(historical.yes_probability);
     if (historicalProbability == null) continue;
     const deltaPoints = Math.round((currentProbability - historicalProbability) * 100_000_000) / 1_000_000;

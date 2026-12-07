@@ -54,6 +54,21 @@ describe("qualified market pipeline", () => {
     expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.50, bestAsk: 0.52 })?.continuous).toBe(false);
   });
 
+  it("starts a new continuity segment after a worker restart", async () => {
+    const first = new QualifiedMarketPipeline(async () => catalog, () => NOW);
+    await first.refreshCatalog();
+    first.updateQuote({ coin: "#530530", observedAt: NOW, bestBid: 0.20, bestAsk: 0.22 });
+
+    const restartedAt = NOW + 1_000;
+    const restarted = new QualifiedMarketPipeline(async () => catalog, () => restartedAt);
+    await restarted.refreshCatalog();
+    const update = restarted.updateQuote({ coin: "#530530", observedAt: restartedAt, bestBid: 0.21, bestAsk: 0.23 });
+
+    expect(update?.continuous).toBe(false);
+    expect(restarted.qualifiedMarkets()[0].priceContinuityStartedAt)
+      .toBe(new Date(restartedAt).toISOString());
+  });
+
   it("does not emit a wide-book or stale update", async () => {
     const pipeline = new QualifiedMarketPipeline(async () => catalog, () => NOW);
     await pipeline.refreshCatalog();

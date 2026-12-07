@@ -162,6 +162,7 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
     yes_probability: number | string;
     no_probability: number | string;
     price_observed_at: string;
+    continuity_started_at: string;
     provenance: Market["priceProvenance"];
     yes_best_bid: number | string | null;
     yes_best_ask: number | string | null;
@@ -171,7 +172,7 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
   };
   const now = Date.now();
   const volumePromise = loadVolumes(now);
-  const { data, error } = await rpcWithTimeout<Row[]>(createPublicClient(), "read_identity_qualified_market_snapshot", {
+  const { data, error } = await rpcWithTimeout<Row[]>(createPublicClient(), "read_history_integrity_market_snapshot", {
     p_max_age_seconds: Math.floor(MARKET_SNAPSHOT_MAX_AGE_MS / 1_000),
   });
   if (error) throw error;
@@ -197,6 +198,7 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
     const noPrice = Number(row.no_probability);
     const maxSpread = Number(row.max_spread);
     const observedAt = Date.parse(row.price_observed_at);
+    const continuityStartedAt = Date.parse(row.continuity_started_at);
     const level = (value: number | string | null) => value == null ? null : Number(value);
     const quotes = new Map<string, BookQuote>([
       [row.yes_coin, {
@@ -222,6 +224,7 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
       Math.abs(yesPrice + noPrice - 1) > 0.000001 ||
       !Number.isFinite(maxSpread) || maxSpread < 0 || maxSpread > 0.1 ||
       classifyFreshness(row.price_observed_at, now, MARKET_SNAPSHOT_MAX_AGE_MS) !== "current" ||
+      !Number.isFinite(continuityStartedAt) || continuityStartedAt > observedAt || continuityStartedAt > now ||
       requalified.quality !== "qualified" ||
       requalified.provenance !== row.provenance ||
       Math.abs(requalified.yesProbability - yesPrice) > 0.000001 ||
@@ -245,6 +248,7 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
       priceQuality: "qualified",
       priceProvenance: row.provenance,
       priceObservedAt: row.price_observed_at,
+      priceContinuityStartedAt: row.continuity_started_at,
       yesBestBid: row.yes_best_bid == null ? null : Number(row.yes_best_bid),
       yesBestAsk: row.yes_best_ask == null ? null : Number(row.yes_best_ask),
       noBestBid: row.no_best_bid == null ? null : Number(row.no_best_bid),

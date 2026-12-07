@@ -43,6 +43,7 @@ import MarketDetailPage, { generateMetadata } from "./page";
 const market = {
   id: "42",
   identityKey: `hip4:42:${"a".repeat(64)}`,
+  priceContinuityStartedAt: "2026-12-02T18:00:00.000Z",
   name: "Will this market resolve YES?",
   description: "Test market",
   yesCoin: "#420",

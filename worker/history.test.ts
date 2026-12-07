@@ -22,6 +22,7 @@ function activeMarket(overrides: Partial<Market> = {}): Market {
     priceQuality: "qualified",
     priceProvenance: "hyperliquid-bbo-dual",
     priceObservedAt: "2026-09-30T12:01:55.000Z",
+    priceContinuityStartedAt: "2026-09-30T11:00:00.000Z",
     yesBestBid: 0.61,
     yesBestAsk: 0.63,
     noBestBid: 0.37,
@@ -41,7 +42,7 @@ class MemoryStore implements MarketHistoryStore {
   async insertBucket(rows: MarketHistoryRow[]) {
     this.insertCalls += 1;
     for (const row of rows) {
-      const key = `${row.market_id}:${row.bucket_at}`;
+      const key = `${row.market_identity_key}:${row.bucket_at}`;
       if (!this.rows.has(key)) this.rows.set(key, row);
     }
   }
@@ -75,6 +76,8 @@ describe("market history recorder", () => {
       market_identity_key: `hip4:101:${"a".repeat(64)}`,
       bucket_at: "2026-09-30T12:00:00.000Z",
       observed_at: "2026-09-30T12:01:55.000Z",
+      ingested_at: "2026-09-30T12:02:00.000Z",
+      continuity_started_at: "2026-09-30T11:00:00.000Z",
       yes_probability: 0.62,
       quality_status: "qualified",
       provenance: "hyperliquid-bbo-dual",
@@ -99,6 +102,7 @@ describe("market history recorder", () => {
         yes_probability: 0.62,
         no_probability: 0.38,
         price_observed_at: "2026-09-30T12:01:55.000Z",
+        continuity_started_at: "2026-09-30T11:00:00.000Z",
         quality_status: "qualified",
         provenance: "hyperliquid-bbo-dual",
         yes_best_bid: 0.61,
@@ -122,11 +126,19 @@ describe("market history recorder", () => {
 
   it("remains idempotent across worker restarts in the same bucket", async () => {
     const store = new MemoryStore();
-    const first = new MarketHistoryRecorder(store, async () => [activeMarket({ yesPrice: 0.6 })], {
+    const first = new MarketHistoryRecorder(store, async () => [activeMarket()], {
       now: () => NOW,
       retry: noRetry,
     });
-    const restarted = new MarketHistoryRecorder(store, async () => [activeMarket({ yesPrice: 0.7 })], {
+    const restarted = new MarketHistoryRecorder(store, async () => [activeMarket({
+      yesPrice: 0.7,
+      noPrice: 0.3,
+      priceObservedAt: "2026-09-30T12:02:55.000Z",
+      yesBestBid: 0.69,
+      yesBestAsk: 0.71,
+      noBestBid: 0.29,
+      noBestAsk: 0.31,
+    })], {
       now: () => NOW + 60_000,
       retry: noRetry,
     });
@@ -134,7 +146,7 @@ describe("market history recorder", () => {
     await first.record();
     await restarted.record();
     expect(store.rows.size).toBe(1);
-    expect([...store.rows.values()][0].yes_probability).toBe(0.6);
+    expect([...store.rows.values()][0].yes_probability).toBe(0.62);
   });
 
   it("prunes at the retention boundary no more than hourly", async () => {
@@ -160,6 +172,25 @@ describe("market history recorder", () => {
     ]);
   });
 
+  it("rejects delayed, future, malformed-continuity, and conflicting identity input", async () => {
+    for (const overrides of [
+      { priceObservedAt: new Date(NOW - 15_001).toISOString() },
+      { priceObservedAt: new Date(NOW + 1).toISOString() },
+      { priceContinuityStartedAt: new Date(NOW + 1).toISOString() },
+      { identityKey: `hip4:999:${"a".repeat(64)}` },
+    ]) {
+      const store = new MemoryStore();
+      const recorder = new MarketHistoryRecorder(store, async () => [activeMarket(overrides)], { now: () => NOW, retry: noRetry });
+      await expect(recorder.record()).resolves.toEqual({ inserted: 0, cleaned: false });
+      expect(store.snapshots).toEqual([]);
+    }
+
+    const store = new MemoryStore();
+    const recorder = new MarketHistoryRecorder(store, async () => [activeMarket(), activeMarket()], { now: () => NOW, retry: noRetry });
+    await expect(recorder.record()).rejects.toThrow("history_identity_collision");
+    expect(store.rows.size).toBe(0);
+  });
+
   it("configures Supabase inserts as duplicate-safe upserts", async () => {
     const upsert = vi.fn(async () => ({ error: null }));
     const rpc = vi.fn(async () => ({ error: null }));
@@ -170,6 +201,8 @@ describe("market history recorder", () => {
       market_identity_key: `hip4:101:${"a".repeat(64)}`,
       bucket_at: "2026-09-30T12:00:00.000Z",
       observed_at: "2026-09-30T12:02:00.000Z",
+      ingested_at: "2026-09-30T12:02:05.000Z",
+      continuity_started_at: "2026-09-30T11:00:00.000Z",
       yes_probability: 0.62,
       quality_status: "qualified",
       provenance: "hyperliquid-bbo-dual",
@@ -200,6 +233,7 @@ describe("market history recorder", () => {
       yes_probability: 0.62,
       no_probability: 0.38,
       price_observed_at: "2026-09-30T12:01:55.000Z",
+      continuity_started_at: "2026-09-30T11:00:00.000Z",
       quality_status: "qualified",
       provenance: "hyperliquid-bbo-dual",
       yes_best_bid: 0.61,
@@ -209,9 +243,24 @@ describe("market history recorder", () => {
       max_spread: 0.02,
     }];
     await store.publishCurrentSnapshot("2026-09-30T12:02:00.000Z", snapshotRows);
-    expect(rpc).toHaveBeenCalledWith("publish_market_current_snapshot_with_identity", {
+    expect(rpc).toHaveBeenCalledWith("publish_history_integrity_market_snapshot", {
       p_observed_at: "2026-09-30T12:02:00.000Z",
       p_markets: snapshotRows,
     });
+  });
+
+  it("prunes retained qualified history without deleting preserved legacy rows", async () => {
+    const lt = vi.fn(async () => ({ error: null }));
+    const eq = vi.fn(() => ({ lt }));
+    const remove = vi.fn(() => ({ eq }));
+    const store = createSupabaseMarketHistoryStore({
+      from: vi.fn(() => ({ delete: remove })),
+    } as never);
+
+    await store.deleteBefore("2026-09-28T12:00:00.000Z");
+
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(eq).toHaveBeenCalledWith("quality_status", "qualified");
+    expect(lt).toHaveBeenCalledWith("observed_at", "2026-09-28T12:00:00.000Z");
   });
 });

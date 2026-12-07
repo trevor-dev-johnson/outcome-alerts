@@ -85,4 +85,13 @@ describe("canonical HIP-4 identity", () => {
     const questions = [{ question: 5, fallbackOutcome: 8, namedOutcomes: [9, 10], settledNamedOutcomes: [9], description: "x:y" }];
     expect(assembleCanonicalMarkets({ outcomes, questions }).map((market) => market.id)).toEqual(["10"]);
   });
+
+  it("does not replace an identity for descriptor ordering or whitespace-only changes", () => {
+    const first = assembleCanonicalMarkets({ outcomes: [binary(12)], questions: [] })[0];
+    const reordered = assembleCanonicalMarkets({ outcomes: [binary(12, {
+      description: " time:20261231-0000 | threshold:50000 | perp:BTC ",
+    })], questions: [] })[0];
+    expect(reordered.name).toBe(first.name);
+    expect(reordered.identityKey).toBe(first.identityKey);
+  });
 });

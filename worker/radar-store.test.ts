@@ -17,7 +17,9 @@ describe("Radar history read bounds", () => {
       rpc: vi.fn((_name, args) => ({ abortSignal: () => read(args.p_market_ids) })),
       from: vi.fn(() => ({ select: () => ({ in: (_field: string, batch: string[]) => {
         pending = batch;
-        return { eq: () => { const captured = pending; return { abortSignal: () => read(captured) }; } };
+        const captured = pending;
+        const chain = { eq: () => chain, abortSignal: () => read(captured) };
+        return chain;
       } }) })),
     };
     const result = await createRadarStore(client as unknown as SupabaseClient).observations(ids, "bucket", ["5m", "1h", "24h"], Date.now());

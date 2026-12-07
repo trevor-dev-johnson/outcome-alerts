@@ -4,7 +4,8 @@ import { bucketStart, MOVER_WINDOW_RULES, type MoverWindow } from "./movers";
 import type { Market } from "./types";
 
 const now = Date.parse("2026-10-19T12:00:10Z");
-const sample = (at: number, probability = .5) => ({ market_id: "1", market_identity_key: `hip4:1:${"a".repeat(64)}`, bucket_at: new Date(bucketStart(at)).toISOString(), observed_at: new Date(at).toISOString(), yes_probability: probability });
+const continuity = new Date(now - 25 * 60 * 60_000).toISOString();
+const sample = (at: number, probability = .5) => ({ market_id: "1", market_identity_key: `hip4:1:${"a".repeat(64)}`, bucket_at: new Date(bucketStart(at)).toISOString(), observed_at: new Date(at).toISOString(), ingested_at: new Date(at).toISOString(), continuity_started_at: continuity, yes_probability: probability });
 const market: Market = { id: "1", identityKey: `hip4:1:${"a".repeat(64)}`, name: "Lakers vs Warriors", searchTerms: ["NBA"], yesCoin: "#10", noCoin: "#11", yesPrice: .5, noPrice: .5 };
 const subscription: RadarSubscription = { id: "s", target_kind: "category", target: "NBA", window_name: "5m", threshold_points: 5, generation: 1, paused: false };
 afterEach(() => vi.unstubAllEnvs());
@@ -22,6 +23,7 @@ describe("Radar detector", () => {
       expect(radarMovement(c, b, "5m", now)).toBeNull();
     expect(radarMovement(sample(now), sample(now - 10), "5m", now)).toBeNull();
     expect(radarMovement(sample(now), sample(now - 451_000), "5m", now)).toBeNull();
+    expect(radarMovement(sample(now), { ...b, continuity_started_at: new Date(now - 1_000).toISOString() }, "5m", now)).toBeNull();
   });
   it("matches metadata only; not team names, NBA in titles, or NFLX", () => {
     expect(radarMatches(subscription, market)).toBe(true);

@@ -59,6 +59,7 @@ function qualifiedRows(overrides: Record<string, unknown> = {}) {
     yes_probability: 0.34,
     no_probability: 0.66,
     price_observed_at: now,
+    continuity_started_at: new Date(Date.now() - 60 * 60_000).toISOString(),
     provenance: "hyperliquid-bbo-dual",
     yes_best_bid: 0.33,
     yes_best_ask: 0.35,

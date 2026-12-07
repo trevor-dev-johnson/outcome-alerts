@@ -8,8 +8,8 @@ const market: Market = { id: "1", identityKey: `hip4:1:${"a".repeat(64)}`, name:
 const allowedUser = "11111111-1111-4111-8111-111111111111";
 const blockedUser = "22222222-2222-4222-8222-222222222222";
 const sub: RadarSubscription & { user_id: string } = { id: "s", user_id: allowedUser, target_kind: "category", target: "NBA", window_name: "5m", threshold_points: 5, generation: 1, paused: false };
-const current = { market_id: "1", market_identity_key: `hip4:1:${"a".repeat(64)}`, bucket_at: "2026-10-19T12:00:00Z", observed_at: "2026-10-19T12:00:10Z", yes_probability: .5 };
-const baseline = { ...current, bucket_at: "2026-10-19T11:55:00Z", observed_at: "2026-10-19T11:55:10Z", yes_probability: .4 };
+const current = { market_id: "1", market_identity_key: `hip4:1:${"a".repeat(64)}`, bucket_at: "2026-10-19T12:00:00Z", observed_at: "2026-10-19T12:00:10Z", ingested_at: "2026-10-19T12:00:10Z", continuity_started_at: "2026-10-18T12:00:00Z", yes_probability: .5 };
+const baseline = { ...current, bucket_at: "2026-10-19T11:55:00Z", observed_at: "2026-10-19T11:55:10Z", ingested_at: "2026-10-19T11:55:10Z", yes_probability: .4 };
 function harness() {
   const events = new Map<string, { key: string; status: string }>();
   const store = {

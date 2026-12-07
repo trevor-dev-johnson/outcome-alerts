@@ -34,7 +34,7 @@ function getEligibleMarkets(
   currentAt: number,
 ) {
   const eligible = snapshot.markets.filter((market) => {
-    if (!market.identityKey || market.yesPrice == null) return false;
+    if (!market.identityKey || !market.priceContinuityStartedAt || market.yesPrice == null) return false;
     const probability = Number(market.yesPrice);
     const closesAt = market.closesAt ? Date.parse(market.closesAt) : Number.NaN;
     return Number.isFinite(probability) && probability >= 0 && probability <= 1 &&
@@ -102,8 +102,10 @@ async function loadPublicHistory(
         market_identity_key: unknown;
         bucket_at: unknown;
         observed_at: unknown;
+        ingested_at: unknown;
+        continuity_started_at: unknown;
         yes_probability: number | string;
-      }>>(supabase, "closest_identity_market_probability_observations", {
+      }>>(supabase, "closest_history_integrity_observations", {
         p_market_ids: marketIds,
         p_target_at: targetAt,
         p_tolerance_seconds: toleranceSeconds,
@@ -124,6 +126,8 @@ async function loadPublicHistory(
         market_identity_key: String(row.market_identity_key),
         bucket_at: String(row.bucket_at),
         observed_at: String(row.observed_at),
+        ingested_at: String(row.ingested_at),
+        continuity_started_at: String(row.continuity_started_at),
         yes_probability: row.yes_probability,
       }));
     },
@@ -157,8 +161,11 @@ type DurableMoverRow = {
   closes_at: unknown;
   yes_probability: number | string;
   no_probability: number | string;
+  continuity_started_at: unknown;
   historical_bucket_at: unknown;
   historical_observed_at: unknown;
+  historical_ingested_at: unknown;
+  historical_continuity_started_at: unknown;
   historical_yes_probability: number | string | null;
 };
 
@@ -183,7 +190,7 @@ async function loadDurableMoversFallback(
   const supabase = createPublicClient();
   let response: Awaited<ReturnType<typeof rpcWithTimeout<DurableMoverRow[]>>>;
   try {
-    response = await rpcWithTimeout<DurableMoverRow[]>(supabase, "read_identity_market_movers_fallback", {
+    response = await rpcWithTimeout<DurableMoverRow[]>(supabase, "read_history_integrity_movers_fallback", {
       p_window: window,
       p_max_age_seconds: MOVERS_LAST_KNOWN_MAX_AGE_MS / 1_000,
     });
@@ -226,6 +233,8 @@ async function loadDurableMoversFallback(
     const marketName = typeof row.market_name === "string" ? row.market_name : "";
     const yesPrice = finiteProbability(row.yes_probability);
     const noPrice = finiteProbability(row.no_probability);
+    const continuityStartedAt = String(row.continuity_started_at ?? "");
+    const continuityStartedAtMs = Date.parse(continuityStartedAt);
     const closesAt = row.closes_at == null ? null : String(row.closes_at);
     const closesAtMs = closesAt ? Date.parse(closesAt) : Number.NaN;
     if (
@@ -237,6 +246,7 @@ async function loadDurableMoversFallback(
       marketName.length > 500 ||
       yesPrice == null ||
       noPrice == null ||
+      !Number.isFinite(continuityStartedAtMs) || continuityStartedAtMs > observedAt ||
       (closesAt != null && !Number.isFinite(closesAtMs)) ||
       (Number.isFinite(closesAtMs) && closesAtMs <= observedAt)
     ) return null;
@@ -253,12 +263,15 @@ async function loadDurableMoversFallback(
       noCoin: "",
       yesPrice,
       noPrice,
+      priceContinuityStartedAt: continuityStartedAt,
       closesAt,
     });
 
     if (
       row.historical_bucket_at != null &&
       row.historical_observed_at != null &&
+      row.historical_ingested_at != null &&
+      row.historical_continuity_started_at != null &&
       row.historical_yes_probability != null
     ) {
       observations.push({
@@ -266,6 +279,8 @@ async function loadDurableMoversFallback(
         market_identity_key: identityKey,
         bucket_at: String(row.historical_bucket_at),
         observed_at: String(row.historical_observed_at),
+        ingested_at: String(row.historical_ingested_at),
+        continuity_started_at: String(row.historical_continuity_started_at),
         yes_probability: row.historical_yes_probability,
       });
     }

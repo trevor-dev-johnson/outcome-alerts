@@ -16,6 +16,7 @@ export class QualifiedMarketPipeline {
   private marketIdByCoin = new Map<string, string>();
   private quotes = new Map<string, BookQuote>();
   private lastQualifiedAt = new Map<string, number>();
+  private continuityStartedAt = new Map<string, number>();
   private lastCatalogRefreshAt: number | null = null;
   private catalogRefreshInFlight: Promise<Set<string>> | null = null;
 
@@ -61,12 +62,14 @@ export class QualifiedMarketPipeline {
         this.quotes.delete(previous.yesCoin);
         this.quotes.delete(previous.noCoin);
         this.lastQualifiedAt.delete(id);
+        this.continuityStartedAt.delete(id);
       }
     }
     this.markets = markets;
     this.marketIdByCoin = marketIdByCoin;
     for (const coin of this.quotes.keys()) if (!marketIdByCoin.has(coin)) this.quotes.delete(coin);
     for (const marketId of this.lastQualifiedAt.keys()) if (!markets.has(marketId)) this.lastQualifiedAt.delete(marketId);
+    for (const marketId of this.continuityStartedAt.keys()) if (!markets.has(marketId)) this.continuityStartedAt.delete(marketId);
     this.lastCatalogRefreshAt = refreshedAt;
     return this.coins();
   }
@@ -76,6 +79,7 @@ export class QualifiedMarketPipeline {
     this.marketIdByCoin.clear();
     this.quotes.clear();
     this.lastQualifiedAt.clear();
+    this.continuityStartedAt.clear();
     this.lastCatalogRefreshAt = refreshedAt;
   }
 
@@ -93,8 +97,16 @@ export class QualifiedMarketPipeline {
     if (price.quality !== "qualified") return null;
     const previous = this.lastQualifiedAt.get(marketId);
     const continuous = previous != null && price.observedAt >= previous && price.observedAt - previous <= MAX_BOOK_AGE_MS;
+    if (!continuous) this.continuityStartedAt.set(marketId, price.observedAt);
     this.lastQualifiedAt.set(marketId, price.observedAt);
-    return { market, price, continuous };
+    return {
+      market: {
+        ...market,
+        priceContinuityStartedAt: new Date(this.continuityStartedAt.get(marketId)!).toISOString(),
+      },
+      price,
+      continuous,
+    };
   }
 
   qualifiedMarkets() {
@@ -103,6 +115,8 @@ export class QualifiedMarketPipeline {
     for (const market of this.markets.values()) {
       const price = qualifyMarketPrice(market, this.quotes, now);
       if (price.quality !== "qualified") continue;
+      const continuityStartedAt = this.continuityStartedAt.get(market.id);
+      if (continuityStartedAt == null || continuityStartedAt > price.observedAt) continue;
       qualified.push({
         ...market,
         yesPrice: price.yesProbability,
@@ -110,6 +124,7 @@ export class QualifiedMarketPipeline {
         priceQuality: "qualified",
         priceProvenance: price.provenance,
         priceObservedAt: new Date(price.observedAt).toISOString(),
+        priceContinuityStartedAt: new Date(continuityStartedAt).toISOString(),
         yesBestBid: price.yesBestBid,
         yesBestAsk: price.yesBestAsk,
         noBestBid: price.noBestBid,

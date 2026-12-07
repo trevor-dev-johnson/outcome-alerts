@@ -19,6 +19,7 @@ import {
 import { MAX_MOVER_TOTAL_MARKET_IDS, type MoverWindow } from "./movers";
 
 const FETCHED_AT = "2026-09-30T12:00:00.000Z";
+const CONTINUITY_STARTED_AT = "2026-09-29T00:00:00.000Z";
 
 function marketSnapshot(source: "live" | "stale" | "preview" = "live") {
   return {
@@ -32,6 +33,8 @@ function marketSnapshot(source: "live" | "stale" | "preview" = "live") {
       noCoin: "#1011",
       yesPrice: 0.6,
       noPrice: 0.4,
+      priceObservedAt: FETCHED_AT,
+      priceContinuityStartedAt: CONTINUITY_STARTED_AT,
       closesAt: "2026-10-01T00:00:00.000Z",
     }],
   };
@@ -64,6 +67,8 @@ function historyForRpcArgs(args: {
     market_identity_key: identityKey,
     bucket_at: args.p_target_at,
     observed_at: args.p_target_at,
+    ingested_at: args.p_target_at,
+    continuity_started_at: CONTINUITY_STARTED_AT,
     yes_probability: marketId === "0329" ? 0.1 : 0.5,
   }; });
 }
@@ -93,8 +98,12 @@ describe("public Movers data access", () => {
       closes_at: "2026-10-01T00:00:00.000Z",
       yes_probability: 0.6,
       no_probability: 0.4,
+      price_observed_at: FETCHED_AT,
+      continuity_started_at: CONTINUITY_STARTED_AT,
       historical_bucket_at: "2026-09-30T11:55:00.000Z",
       historical_observed_at: "2026-09-30T11:55:00.000Z",
+      historical_ingested_at: "2026-09-30T11:55:00.000Z",
+      historical_continuity_started_at: CONTINUITY_STARTED_AT,
       historical_yes_probability: 0.5,
       ...overrides,
     }];
@@ -106,6 +115,8 @@ describe("public Movers data access", () => {
       market_identity_key: `hip4:101:${"a".repeat(64)}`,
       bucket_at: "2026-09-30T11:00:00.000Z",
       observed_at: "2026-09-30T11:00:00.000Z",
+      ingested_at: "2026-09-30T11:00:00.000Z",
+      continuity_started_at: CONTINUITY_STARTED_AT,
       yes_probability: 0.5,
       user_id: "must-not-enter-cache-output",
     }];
@@ -118,7 +129,7 @@ describe("public Movers data access", () => {
     expect(result.state).toBe("live");
     expect(result.movers[0].deltaPoints).toBe(10);
     expect(from).not.toHaveBeenCalled();
-    expect(rpc).toHaveBeenCalledWith("closest_identity_market_probability_observations", {
+    expect(rpc).toHaveBeenCalledWith("closest_history_integrity_observations", {
       p_market_ids: [`hip4:101:${"a".repeat(64)}`],
       p_target_at: "2026-09-30T11:00:00.000Z",
       p_tolerance_seconds: 300,
@@ -133,6 +144,8 @@ describe("public Movers data access", () => {
         market_identity_key: `hip4:101:${"a".repeat(64)}`,
         bucket_at: "2026-09-29T12:00:00.000Z",
         observed_at: "2026-09-29T12:00:00.000Z",
+        ingested_at: "2026-09-29T12:00:00.000Z",
+        continuity_started_at: CONTINUITY_STARTED_AT,
         yes_probability: 0.5,
       }],
       error: null,
@@ -172,7 +185,7 @@ describe("public Movers data access", () => {
 
   it("uses a complete durable snapshot on a cold upstream failure", async () => {
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
-    const rpc = vi.fn(async (name: string) => name === "read_identity_market_movers_fallback"
+    const rpc = vi.fn(async (name: string) => name === "read_history_integrity_movers_fallback"
       ? { data: durableRows(), error: null }
       : { data: [], error: null });
     mocks.createPublicClient.mockReturnValue({ rpc });
@@ -184,7 +197,7 @@ describe("public Movers data access", () => {
       fetchedAt: FETCHED_AT,
       movers: [{ marketId: "101", deltaPoints: 10, category: "Sports", venue: "out" }],
     });
-    expect(rpc).toHaveBeenCalledWith("read_identity_market_movers_fallback", {
+    expect(rpc).toHaveBeenCalledWith("read_history_integrity_movers_fallback", {
       p_window: "5m",
       p_max_age_seconds: 600,
     });
@@ -207,9 +220,9 @@ describe("public Movers data access", () => {
   });
 
   it("keeps a bounded last-known result during a transient upstream failure", async () => {
-    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_identity_market_movers_fallback"
+    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_history_integrity_movers_fallback"
       ? { data: durableRows(), error: null }
-      : { data: [{ market_id: "101", market_identity_key: `hip4:101:${"a".repeat(64)}`, bucket_at: args.p_target_at, observed_at: args.p_target_at, yes_probability: 0.5 }], error: null });
+      : { data: [{ market_id: "101", market_identity_key: `hip4:101:${"a".repeat(64)}`, bucket_at: args.p_target_at, observed_at: args.p_target_at, ingested_at: args.p_target_at, continuity_started_at: CONTINUITY_STARTED_AT, yes_probability: 0.5 }], error: null });
     mocks.createPublicClient.mockReturnValue({ rpc });
 
     expect((await getMoversSnapshot("5m")).state).toBe("live");
@@ -231,6 +244,8 @@ describe("public Movers data access", () => {
         market_identity_key: `hip4:101:${"a".repeat(64)}`,
         bucket_at: args.p_target_at,
         observed_at: args.p_target_at,
+        ingested_at: args.p_target_at,
+        continuity_started_at: CONTINUITY_STARTED_AT,
         yes_probability: 0.5,
       }],
       error: null,
@@ -244,13 +259,15 @@ describe("public Movers data access", () => {
     expect(await getMoversSnapshot("1h")).toMatchObject({ state: "upstream-error", movers: [] });
   });
 
-  it("recovers automatically when a fresh calculation replaces last-known data", async () => {
-    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_identity_market_movers_fallback"
+  it("does not manufacture movement when fresh data recovers after a continuity gap", async () => {
+    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_history_integrity_movers_fallback"
       ? { data: durableRows({
           historical_bucket_at: "2026-09-29T12:00:00.000Z",
           historical_observed_at: "2026-09-29T12:00:00.000Z",
+          historical_ingested_at: "2026-09-29T12:00:00.000Z",
+          historical_continuity_started_at: CONTINUITY_STARTED_AT,
         }), error: null }
-      : { data: [{ market_id: "101", market_identity_key: `hip4:101:${"a".repeat(64)}`, bucket_at: args.p_target_at, observed_at: args.p_target_at, yes_probability: 0.5 }], error: null });
+      : { data: [{ market_id: "101", market_identity_key: `hip4:101:${"a".repeat(64)}`, bucket_at: args.p_target_at, observed_at: args.p_target_at, ingested_at: args.p_target_at, continuity_started_at: CONTINUITY_STARTED_AT, yes_probability: 0.5 }], error: null });
     mocks.createPublicClient.mockReturnValue({ rpc });
     await getMoversSnapshot("24h");
 
@@ -262,14 +279,15 @@ describe("public Movers data access", () => {
     mocks.getMarketsWithFallback.mockResolvedValue({
       ...marketSnapshot(),
       fetchedAt: recoveredAt,
-      markets: [{ ...marketSnapshot().markets[0], yesPrice: 0.7, noPrice: 0.3 }],
+      markets: [{ ...marketSnapshot().markets[0], yesPrice: 0.7, noPrice: 0.3,
+        priceObservedAt: recoveredAt, priceContinuityStartedAt: recoveredAt }],
     });
     await getMoversSnapshot("24h");
 
     expect(await getMoversSnapshot("24h")).toMatchObject({
-      state: "live",
+      state: "collecting",
       fetchedAt: recoveredAt,
-      movers: [{ currentProbability: 0.7 }],
+      movers: [],
     });
   });
 
@@ -288,6 +306,8 @@ describe("public Movers data access", () => {
       market_identity_key: `hip4:101:${"a".repeat(64)}`,
       bucket_at: "2026-09-30T11:55:00.000Z",
       observed_at: "2026-09-30T11:55:00.000Z",
+      ingested_at: "2026-09-30T11:55:00.000Z",
+      continuity_started_at: CONTINUITY_STARTED_AT,
       yes_probability: 0.5,
     }];
     mocks.createPublicClient.mockReturnValue({ rpc: vi.fn(async () => ({ data, error: null })) });
@@ -317,7 +337,7 @@ describe("public Movers data access", () => {
       insufficientHistoryCount: MAX_MOVER_TOTAL_MARKET_IDS + 1,
     });
     expect(rpc).toHaveBeenCalledOnce();
-    expect(rpc).toHaveBeenCalledWith("read_identity_market_movers_fallback", {
+    expect(rpc).toHaveBeenCalledWith("read_history_integrity_movers_fallback", {
       p_window: "1h",
       p_max_age_seconds: 600,
     });
@@ -379,7 +399,7 @@ describe("public Movers data access", () => {
       p_market_ids: string[];
       p_target_at: string;
     }) => {
-      if (name === "read_identity_market_movers_fallback") return { data: [], error: null };
+      if (name === "read_history_integrity_movers_fallback") return { data: [], error: null };
       call += 1;
       return call === 2
         ? { data: null, error: { code: "PGRST500" } }

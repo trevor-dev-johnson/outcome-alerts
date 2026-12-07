@@ -138,14 +138,15 @@ export function createRadarStore(client: SupabaseClient): RadarStore {
         const batch = ids.slice(i, i + 300);
         jobs.push(async () => {
           const { data, error } = await client.from("market_probability_observations")
-            .select("market_id,market_identity_key,bucket_at,observed_at,yes_probability").in("market_identity_key", batch).eq("bucket_at", bucket)
+            .select("market_id,market_identity_key,bucket_at,observed_at,ingested_at,continuity_started_at,yes_probability")
+            .in("market_identity_key", batch).eq("bucket_at", bucket).eq("quality_status", "qualified")
             .abortSignal(AbortSignal.timeout(5_000));
           if (error) throw error;
           current.push(...data);
         });
         for (const window of windows) jobs.push(async () => {
           const rule = MOVER_WINDOW_RULES[window];
-          const rows = await rpc<MarketProbabilityObservation[]>("closest_identity_market_probability_observations", {
+          const rows = await rpc<MarketProbabilityObservation[]>("closest_history_integrity_observations", {
             p_market_ids: batch, p_target_at: new Date(now - rule.durationMs).toISOString(), p_tolerance_seconds: rule.toleranceMs / 1000,
           });
           (history[window] ??= []).push(...rows);

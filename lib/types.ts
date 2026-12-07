@@ -20,6 +20,7 @@ export interface Market {
   priceQuality?: "qualified" | "unverified";
   priceProvenance?: "hyperliquid-bbo-yes" | "hyperliquid-bbo-no" | "hyperliquid-bbo-dual" | "legacy-unverified";
   priceObservedAt?: string | null;
+  priceContinuityStartedAt?: string | null;
   yesBestBid?: number | null;
   yesBestAsk?: number | null;
   noBestBid?: number | null;

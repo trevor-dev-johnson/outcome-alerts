@@ -19,6 +19,8 @@ function market(overrides: Partial<Market> = {}): Market {
     noCoin: "#1011",
     yesPrice: 0.6,
     noPrice: 0.4,
+    priceObservedAt: new Date(CURRENT_AT).toISOString(),
+    priceContinuityStartedAt: new Date(CURRENT_AT - 25 * 60 * 60_000).toISOString(),
     closesAt: "2026-10-01T00:00:00.000Z",
     ...overrides,
   };
@@ -35,6 +37,8 @@ function observation(
     market_identity_key: `hip4:${marketId}:${"a".repeat(64)}`,
     bucket_at: new Date(bucketStart(observedAt)).toISOString(),
     observed_at: new Date(observedAt).toISOString(),
+    ingested_at: new Date(observedAt + 5_000).toISOString(),
+    continuity_started_at: new Date(CURRENT_AT - 25 * 60 * 60_000).toISOString(),
     yes_probability: probability,
   };
 }
@@ -138,13 +142,27 @@ describe("HIP-4 mover calculation", () => {
     expect(calculate("1h", markets, observations).map((item) => item.marketId)).toEqual(["down", "up"]);
   });
 
-  it("accepts the closest observation within tolerance", () => {
+  it("rejects duplicate observations instead of selecting a convenient baseline", () => {
     const target = CURRENT_AT - 60 * 60_000;
     const result = calculate("1h", [market()], [
       observation("101", 0.4, target - 4 * 60_000),
       observation("101", 0.5, target + 60_000),
     ]);
-    expect(result[0].historicalProbability).toBe(0.5);
+    expect(result).toEqual([]);
+  });
+
+  it("preserves a genuine zero movement", () => {
+    const result = calculate("1h", [market({ yesPrice: 0.5 })], [
+      observation("101", 0.5, CURRENT_AT - 60 * 60_000),
+    ]);
+    expect(result[0]).toMatchObject({ deltaPoints: 0, direction: "flat" });
+  });
+
+  it("rejects history from before a continuity gap or a different identity", () => {
+    const baseline = observation("101", 0.5, CURRENT_AT - 60 * 60_000);
+    const afterGap = market({ priceContinuityStartedAt: new Date(CURRENT_AT - 30 * 60_000).toISOString() });
+    expect(calculate("1h", [afterGap], [baseline])).toEqual([]);
+    expect(calculate("1h", [market()], [{ ...baseline, market_identity_key: `hip4:101:${"b".repeat(64)}` }])).toEqual([]);
   });
 
   it("does not call an out-of-tolerance observation an exact move", () => {
