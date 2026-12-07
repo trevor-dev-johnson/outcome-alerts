@@ -26,6 +26,7 @@ function marketSnapshot(source: "live" | "stale" | "preview" = "live") {
     fetchedAt: FETCHED_AT,
     markets: [{
       id: "101",
+      identityKey: `hip4:101:${"a".repeat(64)}`,
       name: "Will it happen?",
       yesCoin: "#1010",
       noCoin: "#1011",
@@ -44,6 +45,7 @@ function marketSnapshotWithCount(count: number) {
       return {
         ...marketSnapshot().markets[0],
         id,
+        identityKey: `hip4:${id}:${"a".repeat(64)}`,
         name: `Market ${id}`,
         yesPrice: index === count - 1 ? 0.99 : 0.6,
       };
@@ -55,12 +57,15 @@ function historyForRpcArgs(args: {
   p_market_ids: string[];
   p_target_at: string;
 }) {
-  return args.p_market_ids.map((marketId) => ({
+  return args.p_market_ids.map((identityKey) => {
+    const marketId = identityKey.split(":")[1];
+    return {
     market_id: marketId,
+    market_identity_key: identityKey,
     bucket_at: args.p_target_at,
     observed_at: args.p_target_at,
     yes_probability: marketId === "0329" ? 0.1 : 0.5,
-  }));
+  }; });
 }
 
 describe("public Movers data access", () => {
@@ -80,6 +85,7 @@ describe("public Movers data access", () => {
       snapshot_observed_at: FETCHED_AT,
       snapshot_market_count: 1,
       market_id: "101",
+      market_identity_key: `hip4:101:${"a".repeat(64)}`,
       market_name: "Will it happen?",
       category: "Sports",
       venue: "out",
@@ -97,6 +103,7 @@ describe("public Movers data access", () => {
   it("reads only shared market history and never user-owned tables", async () => {
     const data = [{
       market_id: "101",
+      market_identity_key: `hip4:101:${"a".repeat(64)}`,
       bucket_at: "2026-09-30T11:00:00.000Z",
       observed_at: "2026-09-30T11:00:00.000Z",
       yes_probability: 0.5,
@@ -111,8 +118,8 @@ describe("public Movers data access", () => {
     expect(result.state).toBe("live");
     expect(result.movers[0].deltaPoints).toBe(10);
     expect(from).not.toHaveBeenCalled();
-    expect(rpc).toHaveBeenCalledWith("closest_market_probability_observations", {
-      p_market_ids: ["101"],
+    expect(rpc).toHaveBeenCalledWith("closest_identity_market_probability_observations", {
+      p_market_ids: [`hip4:101:${"a".repeat(64)}`],
       p_target_at: "2026-09-30T11:00:00.000Z",
       p_tolerance_seconds: 300,
     });
@@ -123,6 +130,7 @@ describe("public Movers data access", () => {
     const rpc = vi.fn(async () => ({
       data: [{
         market_id: "101",
+        market_identity_key: `hip4:101:${"a".repeat(64)}`,
         bucket_at: "2026-09-29T12:00:00.000Z",
         observed_at: "2026-09-29T12:00:00.000Z",
         yes_probability: 0.5,
@@ -164,7 +172,7 @@ describe("public Movers data access", () => {
 
   it("uses a complete durable snapshot on a cold upstream failure", async () => {
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
-    const rpc = vi.fn(async (name: string) => name === "read_market_movers_fallback"
+    const rpc = vi.fn(async (name: string) => name === "read_identity_market_movers_fallback"
       ? { data: durableRows(), error: null }
       : { data: [], error: null });
     mocks.createPublicClient.mockReturnValue({ rpc });
@@ -176,7 +184,7 @@ describe("public Movers data access", () => {
       fetchedAt: FETCHED_AT,
       movers: [{ marketId: "101", deltaPoints: 10, category: "Sports", venue: "out" }],
     });
-    expect(rpc).toHaveBeenCalledWith("read_market_movers_fallback", {
+    expect(rpc).toHaveBeenCalledWith("read_identity_market_movers_fallback", {
       p_window: "5m",
       p_max_age_seconds: 600,
     });
@@ -199,9 +207,9 @@ describe("public Movers data access", () => {
   });
 
   it("keeps a bounded last-known result during a transient upstream failure", async () => {
-    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_market_movers_fallback"
+    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_identity_market_movers_fallback"
       ? { data: durableRows(), error: null }
-      : { data: [{ market_id: "101", bucket_at: args.p_target_at, observed_at: args.p_target_at, yes_probability: 0.5 }], error: null });
+      : { data: [{ market_id: "101", market_identity_key: `hip4:101:${"a".repeat(64)}`, bucket_at: args.p_target_at, observed_at: args.p_target_at, yes_probability: 0.5 }], error: null });
     mocks.createPublicClient.mockReturnValue({ rpc });
 
     expect((await getMoversSnapshot("5m")).state).toBe("live");
@@ -220,6 +228,7 @@ describe("public Movers data access", () => {
     const rpc = vi.fn(async (_name: string, args: { p_target_at: string }) => ({
       data: [{
         market_id: "101",
+        market_identity_key: `hip4:101:${"a".repeat(64)}`,
         bucket_at: args.p_target_at,
         observed_at: args.p_target_at,
         yes_probability: 0.5,
@@ -236,12 +245,12 @@ describe("public Movers data access", () => {
   });
 
   it("recovers automatically when a fresh calculation replaces last-known data", async () => {
-    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_market_movers_fallback"
+    const rpc = vi.fn(async (name: string, args: { p_target_at: string }) => name === "read_identity_market_movers_fallback"
       ? { data: durableRows({
           historical_bucket_at: "2026-09-29T12:00:00.000Z",
           historical_observed_at: "2026-09-29T12:00:00.000Z",
         }), error: null }
-      : { data: [{ market_id: "101", bucket_at: args.p_target_at, observed_at: args.p_target_at, yes_probability: 0.5 }], error: null });
+      : { data: [{ market_id: "101", market_identity_key: `hip4:101:${"a".repeat(64)}`, bucket_at: args.p_target_at, observed_at: args.p_target_at, yes_probability: 0.5 }], error: null });
     mocks.createPublicClient.mockReturnValue({ rpc });
     await getMoversSnapshot("24h");
 
@@ -276,6 +285,7 @@ describe("public Movers data access", () => {
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("stale"));
     const data = [{
       market_id: "101",
+      market_identity_key: `hip4:101:${"a".repeat(64)}`,
       bucket_at: "2026-09-30T11:55:00.000Z",
       observed_at: "2026-09-30T11:55:00.000Z",
       yes_probability: 0.5,
@@ -307,7 +317,7 @@ describe("public Movers data access", () => {
       insufficientHistoryCount: MAX_MOVER_TOTAL_MARKET_IDS + 1,
     });
     expect(rpc).toHaveBeenCalledOnce();
-    expect(rpc).toHaveBeenCalledWith("read_market_movers_fallback", {
+    expect(rpc).toHaveBeenCalledWith("read_identity_market_movers_fallback", {
       p_window: "1h",
       p_max_age_seconds: 600,
     });
@@ -369,7 +379,7 @@ describe("public Movers data access", () => {
       p_market_ids: string[];
       p_target_at: string;
     }) => {
-      if (name === "read_market_movers_fallback") return { data: [], error: null };
+      if (name === "read_identity_market_movers_fallback") return { data: [], error: null };
       call += 1;
       return call === 2
         ? { data: null, error: { code: "PGRST500" } }

@@ -11,6 +11,7 @@ const CLEANUP_INTERVAL_MS = 60 * 60_000;
 
 export type MarketHistoryRow = {
   market_id: string;
+  market_identity_key: string;
   bucket_at: string;
   observed_at: string;
   yes_probability: number;
@@ -25,6 +26,7 @@ export type MarketHistoryRow = {
 
 export type CurrentMarketSnapshotRow = {
   market_id: string;
+  market_identity_key: string;
   market_name: string;
   yes_coin: string;
   no_coin: string;
@@ -56,13 +58,13 @@ export function createSupabaseMarketHistoryStore(supabase: SupabaseClient): Mark
       const { error } = await supabase
         .from("market_probability_observations")
         .upsert(rows, {
-          onConflict: "market_id,bucket_at",
+          onConflict: "market_identity_key,bucket_at",
           ignoreDuplicates: true,
         });
       if (error) throw error;
     },
     async publishCurrentSnapshot(observedAt, rows) {
-      const { error } = await supabase.rpc("publish_market_current_snapshot", {
+      const { error } = await supabase.rpc("publish_market_current_snapshot_with_identity", {
         p_observed_at: observedAt,
         p_markets: rows,
       });
@@ -124,7 +126,7 @@ export class MarketHistoryRecorder {
       if (
         market.priceQuality !== "qualified" ||
         !market.priceProvenance || market.priceProvenance === "legacy-unverified" ||
-        !market.priceObservedAt || market.maxSpread == null ||
+        !market.identityKey || !market.priceObservedAt || market.maxSpread == null ||
         market.yesPrice == null || market.noPrice == null
       ) continue;
       const probability = Number(market.yesPrice);
@@ -141,6 +143,7 @@ export class MarketHistoryRecorder {
       if (Number.isFinite(closesAt) && closesAt <= observedAtMs) continue;
       rows.push({
         market_id: market.id,
+        market_identity_key: market.identityKey,
         bucket_at: new Date(bucketStart(priceObservedAtMs)).toISOString(),
         observed_at: market.priceObservedAt,
         yes_probability: probability,
@@ -154,6 +157,7 @@ export class MarketHistoryRecorder {
       });
       snapshotRows.push({
         market_id: market.id,
+        market_identity_key: market.identityKey,
         market_name: market.name,
         yes_coin: market.yesCoin,
         no_coin: market.noCoin,

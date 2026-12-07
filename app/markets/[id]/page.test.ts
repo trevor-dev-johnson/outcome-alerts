@@ -42,6 +42,7 @@ import MarketDetailPage, { generateMetadata } from "./page";
 
 const market = {
   id: "42",
+  identityKey: `hip4:42:${"a".repeat(64)}`,
   name: "Will this market resolve YES?",
   description: "Test market",
   yesCoin: "#420",

@@ -3,6 +3,13 @@ import { createPublicClient } from "@/lib/supabase/public";
 import { classifyFreshness, CURRENT_PRICE_MAX_AGE_MS, oldestTimestamp } from "@/lib/freshness";
 import { rpcWithTimeout } from "@/lib/supabase/rpc";
 import { qualifyMarketPrice, type BookQuote } from "@/lib/price-quality";
+import {
+  assembleCanonicalMarkets,
+  type OutcomeMetaItem,
+  type OutcomeMetadata,
+} from "@/lib/market-identity";
+
+export { classifyMarketCategory, isProtocolNativeOutcome, normalizeMarketName } from "@/lib/market-identity";
 
 const API_URL = process.env.HYPERLIQUID_API_URL ?? "https://api.hyperliquid.xyz";
 export const MARKET_SNAPSHOT_MAX_AGE_MS = CURRENT_PRICE_MAX_AGE_MS;
@@ -10,165 +17,9 @@ export const MARKET_READ_COALESCE_MS = 1_000;
 export const VOLUME_CACHE_MS = 60_000;
 const VOLUME_TIMEOUT_MS = 1_500;
 
-interface OutcomeMetaItem {
-  outcome: number | string;
-  name?: string;
-  description?: string;
-  venue?: string;
-  status?: string;
-  sideSpecs?: Array<{ name?: string }>;
-  startTime?: number;
-  endTime?: number;
-  quoteToken?: string;
-}
-
 interface SpotAssetContext {
   coin?: string;
   dayNtlVlm?: string;
-}
-
-interface OutcomeQuestion {
-  name?: string;
-  description?: string;
-  fallbackOutcome?: number;
-  namedOutcomes?: number[];
-}
-
-function parseDescriptor(value = "") {
-  return Object.fromEntries(value.split("|").map((part) => {
-    const index = part.indexOf(":");
-    return index < 0 ? [part, ""] : [part.slice(0, index), part.slice(index + 1).trim()];
-  }));
-}
-
-function contestKey(descriptor: Record<string, string>) {
-  const participants = [descriptor.participantA, descriptor.participantB]
-    .filter(Boolean)
-    .map((participant) => participant.toLowerCase())
-    .sort();
-  if (participants.length !== 2 || !descriptor.scheduledStart) return null;
-  return `${participants.join("|")}|${descriptor.scheduledStart.toLowerCase()}`;
-}
-
-function contestCompetitionIndex(items: OutcomeMetaItem[]) {
-  const competitions = new Map<string, string | null>();
-  for (const item of items) {
-    const descriptor = parseDescriptor(item.description);
-    const key = contestKey(descriptor);
-    if (!key || !descriptor.competition) continue;
-    const existing = competitions.get(key);
-    competitions.set(
-      key,
-      existing === undefined || existing === descriptor.competition ? descriptor.competition : null,
-    );
-  }
-  return competitions;
-}
-
-function marketSearchTerms(
-  item: OutcomeMetaItem,
-  question: OutcomeQuestion | undefined,
-  competitionByContest: Map<string, string | null>,
-) {
-  const own = parseDescriptor(item.description);
-  const parent = parseDescriptor(question?.description);
-  const key = contestKey(own);
-  const inheritedCompetition = key ? competitionByContest.get(key) : undefined;
-  return [...new Set([
-    own.competition,
-    own.league,
-    parent.competition,
-    parent.league,
-    inheritedCompetition,
-    own.sport,
-    parent.sport,
-  ].filter((value): value is string => Boolean(value)))];
-}
-
-export function classifyMarketCategory(item: Pick<OutcomeMetaItem, "name" | "description">): MarketCategory {
-  const template = item.name?.startsWith("template:") ? item.name.slice("template:".length) : item.name;
-  if (template?.startsWith("sports")) return "Sports";
-  if (template?.startsWith("policyRate")) return "Economics";
-  if (template?.startsWith("companyIpo")) return "Business";
-
-  const descriptor = parseDescriptor(item.description);
-  if (
-    ["binaryPrice", "priceTouch", "scalarPrice"].includes(template ?? "") &&
-    descriptor.perp &&
-    !descriptor.perp.includes(":")
-  ) return "Crypto";
-  if (item.name === "Recurring" && descriptor.class === "priceBinary" && descriptor.underlying) {
-    return descriptor.underlying.includes(":") ? "Other" : "Crypto";
-  }
-  return "Other";
-}
-
-export function isProtocolNativeOutcome(item: Pick<OutcomeMetaItem, "name" | "venue">) {
-  return !item.venue && ["Recurring", "Recurring Fallback", "Recurring Named Outcome"].includes(item.name ?? "");
-}
-
-function formatTarget(value?: string) {
-  const number = Number(value);
-  return Number.isFinite(number) ? `$${number.toLocaleString("en-US")}` : value;
-}
-
-function formatCodeDate(value?: string) {
-  if (!value || !/^\d{8}-\d{4}$/.test(value)) return "the deadline";
-  const year = Number(value.slice(0,4)), month = Number(value.slice(4,6))-1, day = Number(value.slice(6,8));
-  return new Intl.DateTimeFormat("en-US", { month:"short", day:"numeric", year:"numeric", timeZone:"UTC" }).format(new Date(Date.UTC(year,month,day)));
-}
-
-function isRawDescriptor(value?: string) {
-  if (!value?.includes("|")) return false;
-  return value.split("|").some((part) => /^[A-Za-z][A-Za-z0-9]*:/.test(part));
-}
-
-function sportsTotalName(descriptor: Record<string, string>) {
-  const { participantA, participantB, line, measure } = descriptor;
-  if (!participantA || !participantB || !line || !measure) return null;
-  return `Will ${participantA} vs ${participantB} go over ${line} total ${measure.toLowerCase()}?`;
-}
-
-function sportsSpreadName(descriptor: Record<string, string>) {
-  const { participantA, participantB, spread, measure } = descriptor;
-  if (!participantA || !participantB || !spread) return null;
-  const unit = measure?.toLowerCase().replace(/s$/, "") || "point";
-  return `Will ${participantA} cover a ${spread}-${unit} spread vs ${participantB}?`;
-}
-
-function firstDayMarketCapName(descriptor: Record<string, string>) {
-  const { company, marketCapThresholdB } = descriptor;
-  const threshold = Number(marketCapThresholdB);
-  if (!company || !Number.isFinite(threshold)) return null;
-  return `Will ${company}'s first-day market cap be above $${threshold.toLocaleString("en-US")}B?`;
-}
-
-export function normalizeMarketName(item: OutcomeMetaItem, question?: OutcomeQuestion) {
-  const own = parseDescriptor(item.description); const parent = parseDescriptor(question?.description);
-  switch (item.name) {
-    case "template:priceTouch": return `Will ${own.perp} touch ${formatTarget(own.target)} by ${formatCodeDate(own.time)}?`;
-    case "template:binaryPrice": return `Will ${own.perp} be above ${formatTarget(own.threshold)} on ${formatCodeDate(own.time)}?`;
-    case "template:companyIpoConfirmed": return `Will ${own.company} confirm an IPO by ${formatCodeDate(own.dateTime)}?`;
-    case "template:policyRateDecrease": return `Will ${parent.institution ?? "the central bank"} decrease rates at its ${parent.decisionLabel ?? "next"} decision?`;
-    case "template:policyRateIncrease": return `Will ${parent.institution ?? "the central bank"} increase rates at its ${parent.decisionLabel ?? "next"} decision?`;
-    case "template:policyRateNoChange": return `Will ${parent.institution ?? "the central bank"} leave rates unchanged at its ${parent.decisionLabel ?? "next"} decision?`;
-    case "template:sportsTournamentParticipant": return `Will ${own.participant} win the ${parent.competition ?? "tournament"}?`;
-    case "template:sportsContestWinner": return `Will ${own.participantA} beat ${own.participantB}?`;
-    case "template:sportsContestParticipant2": return `Will ${own.participant} win ${parent.event ?? "the match"}?`;
-    case "template:sportsContestDraw2": return `Will ${parent.event ?? "the match"} end in a draw?`;
-    case "template:sportsOverUnderMarket": return sportsTotalName(own) ?? (own.measure && own.line ? `Will ${own.measure} be over ${own.line}?` : `Outcome market #${item.outcome}`);
-    case "template:sportsTotal": return sportsTotalName(own) ?? `Outcome market #${item.outcome}`;
-    case "template:sportsSpread": return sportsSpreadName(own) ?? `Outcome market #${item.outcome}`;
-    case "template:companyIpoFirstDayMarketCap": return firstDayMarketCapName(own) ?? `Outcome market #${item.outcome}`;
-    case "Recurring": if (own.class === "priceBinary") return `Will ${own.underlying} be above ${formatTarget(own.targetPrice)} on ${formatCodeDate(own.expiry)}?`; break;
-  }
-  if (item.name && !item.name.startsWith("template:") && item.name !== "Recurring" && !isRawDescriptor(item.name)) return item.name;
-  if (item.description && !isRawDescriptor(item.description)) return item.description;
-  return `Outcome market #${item.outcome}`;
-}
-
-function sideCoin(outcomeId: string, sideIndex: number) {
-  return `#${Number(outcomeId) * 10 + sideIndex}`;
 }
 
 async function info<T>(requestType: string, body: Record<string, unknown>, timeoutMs = 10_000): Promise<T> {
@@ -194,46 +45,6 @@ async function info<T>(requestType: string, body: Record<string, unknown>, timeo
   }
 }
 
-function supportedOutcomeItems(items: OutcomeMetaItem[]) {
-  return items.filter((item) => item.status?.toLowerCase() !== "resolved" && !item.name?.toLowerCase().includes("fallback") && item.name !== "Recurring Named Outcome");
-}
-
-function assembleMarkets(
-  metadata: { outcomes?: OutcomeMetaItem[]; questions?: OutcomeQuestion[] },
-) {
-  const startedAt = performance.now();
-  const questionByOutcome = new Map<number, OutcomeQuestion>();
-  for (const question of metadata.questions ?? []) for (const id of question.namedOutcomes ?? []) questionByOutcome.set(id, question);
-  const competitionByContest = contestCompetitionIndex(metadata.outcomes ?? []);
-  const markets = supportedOutcomeItems(metadata.outcomes ?? [])
-    .map((item) => {
-      const id = String(item.outcome);
-      const yesIndex = Math.max(0, item.sideSpecs?.findIndex((side) => side.name?.toUpperCase() === "YES") ?? 0);
-      const noIndex = Math.max(1, item.sideSpecs?.findIndex((side) => side.name?.toUpperCase() === "NO") ?? 1);
-      const yesCoin = sideCoin(id, yesIndex);
-      const noCoin = sideCoin(id, noIndex);
-      return {
-        id,
-        name: normalizeMarketName(item, questionByOutcome.get(Number(id))),
-        searchTerms: marketSearchTerms(item, questionByOutcome.get(Number(id)), competitionByContest),
-        description: item.description,
-        category: classifyMarketCategory(item),
-        venue: item.venue,
-        protocolNative: isProtocolNativeOutcome(item),
-        yesCoin,
-        noCoin,
-        yesPrice: null,
-        noPrice: null,
-        closesAt: item.endTime ? new Date(item.endTime).toISOString() : null,
-      } satisfies Market;
-    });
-  console.info("hyperliquid_market_assembly_timing", {
-    durationMs: Math.round(performance.now() - startedAt),
-    marketCount: markets.length,
-  });
-  return markets;
-}
-
 export function aggregateOutcomeVolume24hUsd(
   markets: Market[],
   outcomes: OutcomeMetaItem[],
@@ -251,8 +62,8 @@ export function outcomeVolume24hUsdByMarket(
   contexts: SpotAssetContext[],
 ) {
   if (!markets.length) return null;
-  const supported = supportedOutcomeItems(outcomes);
-  if (supported.length !== markets.length || supported.some((outcome) => outcome.quoteToken !== "USDC")) return null;
+  const outcomeById = new Map(outcomes.map((outcome) => [String(outcome.outcome), outcome]));
+  if (markets.some((market) => outcomeById.get(market.id)?.quoteToken !== "USDC")) return null;
 
   const contextByCoin = new Map(contexts.map((context) => [context.coin, context]));
   const volumes = new Map<string, number>();
@@ -274,18 +85,24 @@ export function outcomeVolume24hUsdByMarket(
 }
 
 export async function fetchMarketCatalog(): Promise<Market[]> {
-  const metadata = await info<{ outcomes?: OutcomeMetaItem[]; questions?: OutcomeQuestion[] }>(
+  const metadata = await info<OutcomeMetadata>(
     "outcomeMeta",
     { type: "outcomeMeta" },
   );
-  return assembleMarkets(metadata).map((market) => ({
+  const startedAt = performance.now();
+  const markets: Market[] = assembleCanonicalMarkets(metadata).map((market) => ({
     ...market,
     yesPrice: null,
     noPrice: null,
-    priceQuality: "unverified",
-    priceProvenance: "legacy-unverified",
+    priceQuality: "unverified" as const,
+    priceProvenance: "legacy-unverified" as const,
     priceObservedAt: null,
   }));
+  console.info("hyperliquid_market_assembly_timing", {
+    durationMs: Math.round(performance.now() - startedAt),
+    marketCount: markets.length,
+  });
+  return markets;
 }
 
 export const previewMarkets: Market[] = [
@@ -334,6 +151,7 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
     snapshot_observed_at: string;
     snapshot_market_count: number | string;
     market_id: string;
+    market_identity_key: string;
     market_name: string;
     yes_coin: string;
     no_coin: string;
@@ -353,7 +171,7 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
   };
   const now = Date.now();
   const volumePromise = loadVolumes(now);
-  const { data, error } = await rpcWithTimeout<Row[]>(createPublicClient(), "read_qualified_market_snapshot", {
+  const { data, error } = await rpcWithTimeout<Row[]>(createPublicClient(), "read_identity_qualified_market_snapshot", {
     p_max_age_seconds: Math.floor(MARKET_SNAPSHOT_MAX_AGE_MS / 1_000),
   });
   if (error) throw error;
@@ -396,7 +214,8 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
     ]);
     const requalified = qualifyMarketPrice({ yesCoin: row.yes_coin, noCoin: row.no_coin }, quotes, observedAt);
     if (
-      !row.market_id || !row.market_name || !row.yes_coin || !row.no_coin || row.yes_coin === row.no_coin ||
+      !row.market_id || !row.market_identity_key || !row.market_name || !row.yes_coin || !row.no_coin || row.yes_coin === row.no_coin ||
+      !new RegExp(`^hip4:${row.market_id}:[0-9a-f]{64}$`).test(row.market_identity_key) ||
       marketIds.has(row.market_id) || outcomeCoins.has(row.yes_coin) || outcomeCoins.has(row.no_coin) ||
       !Number.isFinite(yesPrice) || yesPrice < 0 || yesPrice > 1 ||
       !Number.isFinite(noPrice) || noPrice < 0 || noPrice > 1 ||
@@ -414,6 +233,7 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
     outcomeCoins.add(row.no_coin);
     return {
       id: row.market_id,
+      identityKey: row.market_identity_key,
       name: row.market_name,
       category: row.category ?? undefined,
       venue: row.venue ?? undefined,

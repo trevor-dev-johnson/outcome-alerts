@@ -3,6 +3,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { getViewer } from "@/lib/auth";
+import { getMarketsWithFallback, isMarketSnapshotUsable } from "@/lib/hyperliquid/client";
 import { createClient } from "@/lib/supabase/server";
 
 export type AlertFormState = {
@@ -13,16 +14,15 @@ export type AlertFormState = {
   needsAuth?: boolean;
 };
 const schema = z.object({
-  marketId: z.string().min(1).max(120), marketName: z.string().min(1).max(500),
+  marketId: z.string().regex(/^\d+$/).max(120),
   outcome: z.enum(["YES", "NO"]), operator: z.enum(["above", "below"]),
-  threshold: z.coerce.number().min(0.1).max(99.9), currentPrice: z.coerce.number().min(0).max(1).nullable(),
+  threshold: z.coerce.number().min(0.1).max(99.9),
 });
 
 export async function createAlert(_: AlertFormState, formData: FormData): Promise<AlertFormState> {
   const parsed = schema.safeParse({
-    marketId: formData.get("marketId"), marketName: formData.get("marketName"), outcome: formData.get("outcome"),
+    marketId: formData.get("marketId"), outcome: formData.get("outcome"),
     operator: formData.get("operator"), threshold: formData.get("threshold"),
-    currentPrice: formData.get("currentPrice") ? formData.get("currentPrice") : null,
   });
   if (!parsed.success) return { error: "Check the alert values and use a threshold between 0.1% and 99.9%." };
   const viewer = await getViewer();
@@ -34,10 +34,18 @@ export async function createAlert(_: AlertFormState, formData: FormData): Promis
   };
   const supabase = await createClient();
   const value = parsed.data;
+  const snapshot = await getMarketsWithFallback();
+  const market = snapshot.markets.find((candidate) => candidate.id === value.marketId);
+  const currentPrice = value.outcome === "YES" ? market?.yesPrice : market?.noPrice;
+  if (!isMarketSnapshotUsable(snapshot) || !market?.identityKey || currentPrice == null
+    || (market.closesAt != null && Date.parse(market.closesAt) <= Date.now())) {
+    return { error: "This market’s authoritative identity or current price is unavailable. Refresh and try again." };
+  }
   const { data: alert, error } = await supabase.from("alerts").insert({
-    user_id: viewer.id, market_id: value.marketId, market_name: value.marketName,
+    user_id: viewer.id, market_id: market.id, market_identity_key: market.identityKey,
+    market_name: market.name, yes_coin: market.yesCoin, no_coin: market.noCoin,
     outcome: value.outcome, operator: value.operator, threshold: value.threshold / 100,
-    status: "active", last_observed_price: value.currentPrice,
+    status: "active", last_observed_price: currentPrice,
   }).select("id").single();
   if (error) return { error: error.message };
   const { data: profile } = await supabase

@@ -61,8 +61,7 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
     <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2 id="alert-configuration-title">Monitor this market</h2></div>
     <p className="alert-panel-copy">Get notified when your target probability is reached.</p>
     <form action={action} aria-busy={pending}>
-      <input type="hidden" name="marketId" value={market.id} /><input type="hidden" name="marketName" value={market.name} />
-      <input type="hidden" name="currentPrice" value={current ?? ""} />
+      <input type="hidden" name="marketId" value={market.id} />
       <fieldset className="field alert-fieldset"><legend className="field-label">Outcome</legend><div className="alert-outcome-options">
         {(["YES","NO"] as const).map((value) => {
           const probability = value === "YES" ? market.yesPrice : market.noPrice;

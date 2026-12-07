@@ -13,6 +13,7 @@ const NOW = Date.parse("2026-09-30T12:02:00.000Z");
 function activeMarket(overrides: Partial<Market> = {}): Market {
   return {
     id: "101",
+    identityKey: `hip4:101:${"a".repeat(64)}`,
     name: "Active market",
     yesCoin: "#1010",
     noCoin: "#1011",
@@ -71,6 +72,7 @@ describe("market history recorder", () => {
     await expect(recorder.record()).resolves.toEqual({ inserted: 1, cleaned: true });
     expect([...store.rows.values()]).toEqual([{
       market_id: "101",
+      market_identity_key: `hip4:101:${"a".repeat(64)}`,
       bucket_at: "2026-09-30T12:00:00.000Z",
       observed_at: "2026-09-30T12:01:55.000Z",
       yes_probability: 0.62,
@@ -86,6 +88,7 @@ describe("market history recorder", () => {
       observedAt: "2026-09-30T12:02:00.000Z",
       rows: [{
         market_id: "101",
+        market_identity_key: `hip4:101:${"a".repeat(64)}`,
         market_name: "Active market",
         yes_coin: "#1010",
         no_coin: "#1011",
@@ -164,6 +167,7 @@ describe("market history recorder", () => {
     const store = createSupabaseMarketHistoryStore({ from, rpc } as never);
     const rows: MarketHistoryRow[] = [{
       market_id: "101",
+      market_identity_key: `hip4:101:${"a".repeat(64)}`,
       bucket_at: "2026-09-30T12:00:00.000Z",
       observed_at: "2026-09-30T12:02:00.000Z",
       yes_probability: 0.62,
@@ -179,12 +183,13 @@ describe("market history recorder", () => {
     await store.insertBucket(rows);
     expect(from).toHaveBeenCalledWith("market_probability_observations");
     expect(upsert).toHaveBeenCalledWith(rows, {
-      onConflict: "market_id,bucket_at",
+      onConflict: "market_identity_key,bucket_at",
       ignoreDuplicates: true,
     });
 
     const snapshotRows: CurrentMarketSnapshotRow[] = [{
       market_id: "101",
+      market_identity_key: `hip4:101:${"a".repeat(64)}`,
       market_name: "Active market",
       yes_coin: "#1010",
       no_coin: "#1011",
@@ -204,7 +209,7 @@ describe("market history recorder", () => {
       max_spread: 0.02,
     }];
     await store.publishCurrentSnapshot("2026-09-30T12:02:00.000Z", snapshotRows);
-    expect(rpc).toHaveBeenCalledWith("publish_market_current_snapshot", {
+    expect(rpc).toHaveBeenCalledWith("publish_market_current_snapshot_with_identity", {
       p_observed_at: "2026-09-30T12:02:00.000Z",
       p_markets: snapshotRows,
     });

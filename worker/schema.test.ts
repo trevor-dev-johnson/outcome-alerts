@@ -12,15 +12,18 @@ function client(results: Array<{ error: unknown }>) {
 }
 
 describe("worker schema compatibility", () => {
-  it("checks only the required alert and claim projections", async () => {
-    const fake = client([{ error: null }, { error: null }]);
+  it("checks alert delivery and both identity-qualified observation stores", async () => {
+    const fake = client([{ error: null }, { error: null }, { error: null }, { error: null }]);
     await expect(checkWorkerSchemaCompatibility(fake.client)).resolves.toBe("compatible");
     expect(fake.from).toHaveBeenNthCalledWith(1, "alerts");
     expect(fake.from).toHaveBeenNthCalledWith(2, "alert_delivery_claims");
+    expect(fake.from).toHaveBeenNthCalledWith(3, "market_probability_observations");
+    expect(fake.from).toHaveBeenNthCalledWith(4, "market_current_snapshot_markets");
   });
 
-  it("fails closed for a missing required column", async () => {
-    const fake = client([{ error: { code: "42703" } }, { error: null }]);
+  it.each([0, 1, 2, 3])("fails closed when required schema projection %i is missing", async (missing) => {
+    const results = Array.from({ length: 4 }, (_, index) => ({ error: index === missing ? { code: "42703" } : null }));
+    const fake = client(results);
     await expect(checkWorkerSchemaCompatibility(fake.client)).resolves.toBe("incompatible");
   });
 

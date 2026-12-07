@@ -18,10 +18,10 @@ interface AlertEvaluatorOptions {
   deliveryEnabled?: () => boolean;
   requireFreshBaseline?: boolean;
   onDeliveryAttempt?: () => void;
+  marketIdentityForCoin?: (coin: string) => string | null;
 }
 function coinFor(alert: Alert) {
-  const side = alert.outcome === "YES" ? 0 : 1;
-  return `#${Number(alert.market_id) * 10 + side}`;
+  return alert.outcome === "YES" ? alert.yes_coin : alert.no_coin;
 }
 
 function isAtOrPastThreshold(alert: Alert, price: number) {
@@ -43,6 +43,7 @@ export class AlertEvaluator {
   private readonly deliveryEnabled: () => boolean;
   private readonly requireFreshBaseline: boolean;
   private readonly onDeliveryAttempt: () => void;
+  private readonly marketIdentityForCoin: (coin: string) => string | null;
 
   constructor(
     private readonly supabase: SupabaseClient,
@@ -57,6 +58,7 @@ export class AlertEvaluator {
     this.deliveryEnabled = options.deliveryEnabled ?? (() => true);
     this.requireFreshBaseline = options.requireFreshBaseline ?? false;
     this.onDeliveryAttempt = options.onDeliveryAttempt ?? (() => undefined);
+    this.marketIdentityForCoin = options.marketIdentityForCoin ?? (() => null);
   }
 
   private async request<T>(name: string, operation: () => PromiseLike<{ data: T; error: unknown }>) {
@@ -113,12 +115,16 @@ export class AlertEvaluator {
     this.persistedBaselines = nextPersistedBaselines;
     for (const id of this.lastCheckpoint.keys()) if (!next.has(id)) this.lastCheckpoint.delete(id);
     for (const id of this.nextBaselineAttempt.keys()) if (!next.has(id)) this.nextBaselineAttempt.delete(id);
-    return new Set([...next.values()].map(coinFor).filter((coin) => !coin.includes("NaN")));
+    return new Set([...next.values()].filter((alert) => alert.market_identity_key)
+      .map(coinFor).filter((coin): coin is string => Boolean(coin)));
   }
 
-  async onPrice(coin: string, currentPrice: number, options: { allowCrossing?: boolean } = {}) {
+  async onPrice(coin: string, currentPrice: number, options: { allowCrossing?: boolean; marketIdentityKey?: string } = {}) {
     if (this.shuttingDown || !this.deliveryEnabled()) return;
-    const matching = [...this.alerts.values()].filter((alert) => coinFor(alert) === coin);
+    const marketIdentityKey = options.marketIdentityKey ?? this.marketIdentityForCoin(coin);
+    if (!marketIdentityKey) return;
+    const matching = [...this.alerts.values()].filter((alert) =>
+      alert.market_identity_key === marketIdentityKey && coinFor(alert) === coin);
     if (options.allowCrossing === false) {
       for (const alert of matching) alert.last_observed_price = null;
     }
@@ -148,11 +154,12 @@ export class AlertEvaluator {
       let phase: "claim" | "telegram" | "completion" = "claim";
       try {
         const chatId = await this.request("alert_delivery_claim", () =>
-          this.supabase.rpc("claim_alert_delivery_for_generation", {
+          this.supabase.rpc("claim_alert_delivery_for_identity", {
             p_alert_id: alert.id,
             p_arm_generation: alert.arm_generation,
             p_claim_id: claimId,
             p_current_price: currentPrice,
+            p_market_identity_key: alert.market_identity_key,
           }),
         );
 
@@ -228,7 +235,8 @@ export class AlertEvaluator {
           .update({ last_observed_price:currentPrice })
           .eq("id",alert.id)
           .eq("status","active")
-          .eq("arm_generation", alert.arm_generation),
+          .eq("arm_generation", alert.arm_generation)
+          .eq("market_identity_key", alert.market_identity_key),
       );
       this.persistedBaselines.set(alert.id, currentPrice);
       this.lastCheckpoint.set(alert.id, now);

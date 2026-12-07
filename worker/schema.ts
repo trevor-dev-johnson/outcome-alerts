@@ -6,14 +6,14 @@ export async function checkWorkerSchemaCompatibility(
 ): Promise<SchemaCompatibilityStatus> {
   try {
     const [alerts, claims, observations, current] = await Promise.all([
-      supabase.from("alerts").select("id,arm_generation,last_observed_price", { head: true }).limit(0),
+      supabase.from("alerts").select("id,arm_generation,last_observed_price,market_identity_key,yes_coin,no_coin", { head: true }).limit(0),
       supabase.from("alert_delivery_claims").select("alert_id,arm_generation", { head: true }).limit(0),
       supabase.from("market_probability_observations").select(
-        "market_id,quality_status,provenance,yes_best_bid,yes_best_ask,no_best_bid,no_best_ask,max_spread",
+        "market_id,market_identity_key,quality_status,provenance,yes_best_bid,yes_best_ask,no_best_bid,no_best_ask,max_spread",
         { head: true },
       ).limit(0),
       supabase.from("market_current_snapshot_markets").select(
-        "market_id,yes_coin,no_coin,price_observed_at,quality_status,provenance,yes_best_bid,yes_best_ask,no_best_bid,no_best_ask,max_spread",
+        "market_id,market_identity_key,yes_coin,no_coin,price_observed_at,quality_status,provenance,yes_best_bid,yes_best_ask,no_best_bid,no_best_ask,max_spread",
         { head: true },
       ).limit(0),
     ]);

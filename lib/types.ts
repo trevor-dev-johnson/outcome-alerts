@@ -6,6 +6,7 @@ export type MarketCategory = "Sports" | "Crypto" | "Economics" | "Business" | "O
 
 export interface Market {
   id: string;
+  identityKey?: string;
   name: string;
   searchTerms?: string[];
   description?: string;
@@ -39,6 +40,9 @@ export interface Alert {
   id: string;
   user_id: string;
   market_id: string;
+  market_identity_key?: string | null;
+  yes_coin?: string | null;
+  no_coin?: string | null;
   market_name: string;
   outcome: Outcome;
   operator: Operator;

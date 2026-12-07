@@ -12,7 +12,7 @@ import {
 const CURRENT_AT = Date.parse("2026-09-30T12:00:00.000Z");
 
 function market(overrides: Partial<Market> = {}): Market {
-  return {
+  const value = {
     id: "101",
     name: "Will the outcome happen?",
     yesCoin: "#1010",
@@ -22,6 +22,7 @@ function market(overrides: Partial<Market> = {}): Market {
     closesAt: "2026-10-01T00:00:00.000Z",
     ...overrides,
   };
+  return { ...value, identityKey: overrides.identityKey ?? `hip4:${value.id}:${"a".repeat(64)}` };
 }
 
 function observation(
@@ -31,6 +32,7 @@ function observation(
 ): MarketProbabilityObservation {
   return {
     market_id: marketId,
+    market_identity_key: `hip4:${marketId}:${"a".repeat(64)}`,
     bucket_at: new Date(bucketStart(observedAt)).toISOString(),
     observed_at: new Date(observedAt).toISOString(),
     yes_probability: probability,

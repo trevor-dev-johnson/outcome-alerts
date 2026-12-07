@@ -5,6 +5,7 @@ import { MARKET_CATALOG_REFRESH_MS, QualifiedMarketPipeline } from "./price-pipe
 const NOW = Date.parse("2026-12-06T14:26:00.000Z");
 const catalog: Market[] = [{
   id: "53053",
+  identityKey: `hip4:53053:${"a".repeat(64)}`,
   name: "Incident market",
   yesCoin: "#530530",
   noCoin: "#530531",
@@ -70,6 +71,39 @@ describe("qualified market pipeline", () => {
     current = [];
     now += MARKET_CATALOG_REFRESH_MS + 1;
     await pipeline.refreshCatalog();
+    expect(pipeline.coins()).toEqual(new Set());
+    expect(pipeline.qualifiedMarkets()).toEqual([]);
+  });
+
+  it("treats a reused outcome id with a new identity as a discontinuous replacement", async () => {
+    let current = catalog;
+    let now = NOW;
+    const pipeline = new QualifiedMarketPipeline(async () => current, () => now);
+    await pipeline.refreshCatalog();
+    expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.20, bestAsk: 0.22 })?.continuous).toBe(false);
+    now += 1_000;
+    expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.21, bestAsk: 0.23 })?.continuous).toBe(true);
+
+    current = [{ ...catalog[0], identityKey: `hip4:53053:${"b".repeat(64)}` }];
+    now += MARKET_CATALOG_REFRESH_MS + 1;
+    await pipeline.refreshCatalog();
+
+    expect(pipeline.qualifiedMarkets()).toEqual([]);
+    const replacement = pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.70, bestAsk: 0.72 });
+    expect(replacement?.market.identityKey).toBe(`hip4:53053:${"b".repeat(64)}`);
+    expect(replacement?.continuous).toBe(false);
+  });
+
+  it("clears the entire catalog when authoritative identities conflict", async () => {
+    let current = catalog;
+    let now = NOW;
+    const pipeline = new QualifiedMarketPipeline(async () => current, () => now);
+    await pipeline.refreshCatalog();
+    pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.20, bestAsk: 0.22 });
+    current = [catalog[0], { ...catalog[0], identityKey: `hip4:53053:${"b".repeat(64)}` }];
+    now += MARKET_CATALOG_REFRESH_MS + 1;
+
+    await expect(pipeline.refreshCatalog()).rejects.toThrow("unresolved or conflicting identity");
     expect(pipeline.coins()).toEqual(new Set());
     expect(pipeline.qualifiedMarkets()).toEqual([]);
   });

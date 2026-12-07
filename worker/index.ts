@@ -48,8 +48,8 @@ async function main() {
     if (!update) return;
     health.recordQualifiedObservation();
     await Promise.all([
-      evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, { allowCrossing: update.continuous }),
-      evaluator.onPrice(update.market.noCoin, update.price.noProbability, { allowCrossing: update.continuous }),
+      evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, { allowCrossing: update.continuous, marketIdentityKey: update.market.identityKey }),
+      evaluator.onPrice(update.market.noCoin, update.price.noProbability, { allowCrossing: update.continuous, marketIdentityKey: update.market.identityKey }),
     ]);
   });
   const runtime = new WorkerRuntime(evaluator, stream, history, bot, {

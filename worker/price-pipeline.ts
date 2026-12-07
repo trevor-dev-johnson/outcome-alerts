@@ -1,4 +1,5 @@
 import { fetchMarketCatalog } from "@/lib/hyperliquid/client";
+import { isMarketMetadataIntegrityError, MarketMetadataIntegrityError } from "@/lib/market-identity";
 import { MAX_BOOK_AGE_MS, qualifyMarketPrice, type BookQuote, type QualifiedMarketPrice } from "@/lib/price-quality";
 import type { Market } from "@/lib/types";
 
@@ -33,6 +34,10 @@ export class QualifiedMarketPipeline {
     if (!this.catalogRefreshInFlight) {
       this.catalogRefreshInFlight = this.loadCatalog()
         .then((catalog) => this.installCatalog(catalog, now))
+        .catch((error) => {
+          if (isMarketMetadataIntegrityError(error)) this.clearCatalog(now);
+          throw error;
+        })
         .finally(() => { this.catalogRefreshInFlight = null; });
     }
     return this.catalogRefreshInFlight;
@@ -42,11 +47,21 @@ export class QualifiedMarketPipeline {
     const markets = new Map<string, Market>();
     const marketIdByCoin = new Map<string, string>();
     for (const market of catalog) {
-      if (!market.id || !market.yesCoin || !market.noCoin || market.yesCoin === market.noCoin) continue;
-      if (marketIdByCoin.has(market.yesCoin) || marketIdByCoin.has(market.noCoin)) continue;
+      if (!market.id || !market.identityKey || !market.yesCoin || !market.noCoin || market.yesCoin === market.noCoin
+        || markets.has(market.id) || marketIdByCoin.has(market.yesCoin) || marketIdByCoin.has(market.noCoin)) {
+        throw new MarketMetadataIntegrityError("Catalog contains unresolved or conflicting identity");
+      }
       markets.set(market.id, { ...market, yesPrice: null, noPrice: null });
       marketIdByCoin.set(market.yesCoin, market.id);
       marketIdByCoin.set(market.noCoin, market.id);
+    }
+    for (const [id, previous] of this.markets) {
+      const replacement = markets.get(id);
+      if (replacement && replacement.identityKey !== previous.identityKey) {
+        this.quotes.delete(previous.yesCoin);
+        this.quotes.delete(previous.noCoin);
+        this.lastQualifiedAt.delete(id);
+      }
     }
     this.markets = markets;
     this.marketIdByCoin = marketIdByCoin;
@@ -54,6 +69,14 @@ export class QualifiedMarketPipeline {
     for (const marketId of this.lastQualifiedAt.keys()) if (!markets.has(marketId)) this.lastQualifiedAt.delete(marketId);
     this.lastCatalogRefreshAt = refreshedAt;
     return this.coins();
+  }
+
+  private clearCatalog(refreshedAt: number) {
+    this.markets.clear();
+    this.marketIdByCoin.clear();
+    this.quotes.clear();
+    this.lastQualifiedAt.clear();
+    this.lastCatalogRefreshAt = refreshedAt;
   }
 
   coins() {

@@ -22,6 +22,7 @@ export const MOVER_WINDOW_RULES: Record<MoverWindow, {
 
 export type MarketProbabilityObservation = {
   market_id: string;
+  market_identity_key: string;
   bucket_at: string;
   observed_at: string;
   yes_probability: number | string;
@@ -88,9 +89,9 @@ export function calculateMovers({
   const targetAt = currentAt - durationMs;
   const byMarket = new Map<string, MarketProbabilityObservation[]>();
   for (const observation of observations) {
-    const values = byMarket.get(observation.market_id) ?? [];
+    const values = byMarket.get(observation.market_identity_key) ?? [];
     values.push(observation);
-    byMarket.set(observation.market_id, values);
+    byMarket.set(observation.market_identity_key, values);
   }
 
   const movers: Mover[] = [];
@@ -103,7 +104,8 @@ export function calculateMovers({
 
     let historical: MarketProbabilityObservation | null = null;
     let closestDistance = Number.POSITIVE_INFINITY;
-    for (const candidate of byMarket.get(market.id) ?? []) {
+    if (!market.identityKey) continue;
+    for (const candidate of byMarket.get(market.identityKey) ?? []) {
       const candidateAt = Date.parse(candidate.observed_at);
       const probability = finiteProbability(candidate.yes_probability);
       if (!Number.isFinite(candidateAt) || probability == null) continue;

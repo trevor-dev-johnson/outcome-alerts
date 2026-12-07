@@ -34,7 +34,7 @@ function getEligibleMarkets(
   currentAt: number,
 ) {
   const eligible = snapshot.markets.filter((market) => {
-    if (market.yesPrice == null) return false;
+    if (!market.identityKey || market.yesPrice == null) return false;
     const probability = Number(market.yesPrice);
     const closesAt = market.closesAt ? Date.parse(market.closesAt) : Number.NaN;
     return Number.isFinite(probability) && probability >= 0 && probability <= 1 &&
@@ -88,7 +88,7 @@ async function loadPublicHistory(
   const { durationMs, toleranceMs } = MOVER_WINDOW_RULES[window];
   const supabase = createPublicClient();
   const marketIdBatches = splitIntoBatches(
-    eligibleMarkets.map((market) => market.id),
+    eligibleMarkets.map((market) => market.identityKey!),
     MAX_MOVER_MARKET_IDS,
   );
   const targetAt = new Date(currentAt - durationMs).toISOString();
@@ -99,10 +99,11 @@ async function loadPublicHistory(
     async (marketIds, batchIndex) => {
       const { data, error } = await rpcWithTimeout<Array<{
         market_id: unknown;
+        market_identity_key: unknown;
         bucket_at: unknown;
         observed_at: unknown;
         yes_probability: number | string;
-      }>>(supabase, "closest_market_probability_observations", {
+      }>>(supabase, "closest_identity_market_probability_observations", {
         p_market_ids: marketIds,
         p_target_at: targetAt,
         p_tolerance_seconds: toleranceSeconds,
@@ -120,6 +121,7 @@ async function loadPublicHistory(
       const rows = data ?? [];
       return rows.map((row) => ({
         market_id: String(row.market_id),
+        market_identity_key: String(row.market_identity_key),
         bucket_at: String(row.bucket_at),
         observed_at: String(row.observed_at),
         yes_probability: row.yes_probability,
@@ -147,6 +149,7 @@ type DurableMoverRow = {
   snapshot_observed_at: unknown;
   snapshot_market_count: number | string;
   market_id: unknown;
+  market_identity_key: unknown;
   market_name: unknown;
   category: unknown;
   venue: unknown;
@@ -180,7 +183,7 @@ async function loadDurableMoversFallback(
   const supabase = createPublicClient();
   let response: Awaited<ReturnType<typeof rpcWithTimeout<DurableMoverRow[]>>>;
   try {
-    response = await rpcWithTimeout<DurableMoverRow[]>(supabase, "read_market_movers_fallback", {
+    response = await rpcWithTimeout<DurableMoverRow[]>(supabase, "read_identity_market_movers_fallback", {
       p_window: window,
       p_max_age_seconds: MOVERS_LAST_KNOWN_MAX_AGE_MS / 1_000,
     });
@@ -219,6 +222,7 @@ async function loadDurableMoversFallback(
   const marketIds = new Set<string>();
   for (const row of rows) {
     const marketId = String(row.market_id ?? "");
+    const identityKey = String(row.market_identity_key ?? "");
     const marketName = typeof row.market_name === "string" ? row.market_name : "";
     const yesPrice = finiteProbability(row.yes_probability);
     const noPrice = finiteProbability(row.no_probability);
@@ -226,6 +230,7 @@ async function loadDurableMoversFallback(
     const closesAtMs = closesAt ? Date.parse(closesAt) : Number.NaN;
     if (
       marketId.length < 1 ||
+      !new RegExp(`^hip4:${marketId}:[0-9a-f]{64}$`).test(identityKey) ||
       marketId.length > 120 ||
       marketIds.has(marketId) ||
       marketName.length < 1 ||
@@ -239,6 +244,7 @@ async function loadDurableMoversFallback(
 
     markets.push({
       id: marketId,
+      identityKey,
       name: marketName,
       category: optionalCategory(row.category),
       venue: typeof row.venue === "string" && row.venue.length > 0 ? row.venue : undefined,
@@ -257,6 +263,7 @@ async function loadDurableMoversFallback(
     ) {
       observations.push({
         market_id: marketId,
+        market_identity_key: identityKey,
         bucket_at: String(row.historical_bucket_at),
         observed_at: String(row.historical_observed_at),
         yes_probability: row.historical_yes_probability,

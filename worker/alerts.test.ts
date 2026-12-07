@@ -76,7 +76,7 @@ class FakeSupabase {
   from(table: string) { return new FakeQuery(this, table); }
 
   async rpc(name: string, params: Record<string, unknown>): Promise<QueryResult<unknown>> {
-    if (name === "claim_alert_delivery_for_generation") {
+    if (name === "claim_alert_delivery_for_identity") {
       this.claimCalls += 1;
       const alertId = String(params.p_alert_id);
       const armGeneration = Number(params.p_arm_generation);
@@ -158,6 +158,9 @@ function alert(overrides: Partial<Alert> = {}): Alert {
     id: "alert-1",
     user_id: "user-1",
     market_id: "1",
+    market_identity_key: `hip4:1:${"a".repeat(64)}`,
+    yes_coin: "#10",
+    no_coin: "#11",
     market_name: "Will the test pass?",
     outcome: "YES",
     operator: "above",
@@ -188,6 +191,7 @@ function setup(database: FakeSupabase, options: {
     {
       now: options.now,
       createClaimId: () => `claim-${++claimNumber}`,
+      marketIdentityForCoin: () => `hip4:1:${"a".repeat(64)}`,
       deliveryEnabled: options.deliveryEnabled,
       requireFreshBaseline: options.requireFreshBaseline,
       onDeliveryAttempt: options.onDeliveryAttempt,
@@ -217,6 +221,22 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe("AlertEvaluator delivery claims", () => {
+  it("ignores legacy alerts and observations for a different recurring-market identity", async () => {
+    const database = new FakeSupabase([
+      alert({ id: "legacy", market_identity_key: null, yes_coin: null, no_coin: null }),
+      alert({ id: "replacement", market_identity_key: `hip4:1:${"b".repeat(64)}` }),
+    ]);
+    const { evaluator, sendMessage } = setup(database);
+    expect(await evaluator.refresh()).toEqual(new Set(["#10"]));
+
+    await evaluator.onPrice("#10", 0.6, { marketIdentityKey: `hip4:1:${"a".repeat(64)}` });
+
+    expect(database.claimCalls).toBe(0);
+    expect(database.baselineUpdateCalls).toBe(0);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(database.alerts.every((candidate) => candidate.status === "active")).toBe(true);
+  });
+
   it("produces zero delivery side effects while suspended", async () => {
     const database = new FakeSupabase([alert()]);
     const onDeliveryAttempt = vi.fn();

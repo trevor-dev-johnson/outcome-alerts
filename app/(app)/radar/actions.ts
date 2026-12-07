@@ -19,7 +19,7 @@ export async function createRadarSubscription(_: RadarFormState, form: FormData)
   const snapshot = await getMarketsWithFallback();
   const v = value.data;
   const now = Date.now();
-  if (!isMarketSnapshotUsable(snapshot, now) || !snapshot.markets.some((market) => {
+  const matchedMarket = snapshot.markets.find((market) => {
     const hasClosesAt = market.closesAt !== null && market.closesAt !== undefined;
     const closesAt = hasClosesAt ? Date.parse(market.closesAt as string) : null;
     const isOpen = closesAt === null || (Number.isFinite(closesAt) && closesAt > now);
@@ -28,13 +28,15 @@ export async function createRadarSubscription(_: RadarFormState, form: FormData)
     const matches = v.targetKind === "market"
       ? market.id === v.target
       : radarCategories(market).includes(v.target);
-    return isOpen && hasPrices && matches;
-  }))
+    return Boolean(market.identityKey) && isOpen && hasPrices && matches;
+  });
+  if (!isMarketSnapshotUsable(snapshot, now) || !matchedMarket)
     return { error: "Live market metadata is unavailable for this selection. Try again shortly." };
   const client = await createClient();
   // Caller identity is derived inside the RPC from auth.uid(), never from form input.
   const { error } = await client.rpc("create_radar_subscription", {
-    p_kind: v.targetKind, p_target: v.target, p_window: v.window, p_threshold: v.threshold, p_consent: true,
+    p_kind: v.targetKind, p_target: v.target, p_market_identity_key: v.targetKind === "market" ? matchedMarket.identityKey : null,
+    p_window: v.window, p_threshold: v.threshold, p_consent: true,
   });
   if (error) return { error: "Could not save. Check for an existing follow for this window or the 20-subscription limit." };
   revalidatePath("/radar");

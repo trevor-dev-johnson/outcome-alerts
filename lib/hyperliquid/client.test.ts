@@ -48,6 +48,7 @@ function qualifiedRows(overrides: Record<string, unknown> = {}) {
     snapshot_observed_at: now,
     snapshot_market_count: 1,
     market_id: "1209",
+    market_identity_key: `hip4:1209:${"a".repeat(64)}`,
     market_name: "Will HYPE touch $100 by Oct 1, 2026?",
     yes_coin: "#12090",
     no_coin: "#12091",
@@ -337,7 +338,7 @@ describe("public HIP-4 market snapshot cache", () => {
     expect(result.markets[0]).toMatchObject({ id: "1209", yesPrice: 0.34, noPrice: 0.66 });
   });
 
-  it("keeps resolved markets out of a fresh normalized snapshot", async () => {
+  it("rejects duplicate authoritative markets instead of trusting a status field", async () => {
     vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body)) as { type: string };
       const value = body.type === "outcomeMeta"
@@ -353,7 +354,7 @@ describe("public HIP-4 market snapshot cache", () => {
     }));
     const { fetchMarketCatalog } = await importClient();
 
-    expect((await fetchMarketCatalog()).map((market) => market.id)).toEqual(["1209"]);
+    await expect(fetchMarketCatalog()).rejects.toThrow("Canonical market titles remain ambiguous");
   });
 });
 
@@ -481,8 +482,8 @@ describe("HIP-4 market name normalization", () => {
     expect(normalizeMarketName({
       outcome: 6740,
       name: "template:sportsContestWinner",
-      description: "participantA:Arizona Cardinals|participantB:New York Giants",
-    })).toBe("Will Arizona Cardinals beat New York Giants?");
+      description: "participantA:Arizona Cardinals|participantB:New York Giants|scheduledStart:20261004-1700",
+    })).toBe("Will Arizona Cardinals beat New York Giants on Oct 4, 2026?");
   });
 
   it("formats both legacy and current sports over-under templates", async () => {
@@ -518,9 +519,7 @@ describe("HIP-4 market name normalization", () => {
       description: "participantA:Alpha|mysteryValue:Beta|resolutionDeadline:20270101-0000",
     });
 
-    expect(name).toBe("Outcome market #9999");
-    expect(name).not.toContain("participantA:");
-    expect(name).not.toContain("|");
+    expect(name).toBeNull();
   });
 
   it("leaves a plain human-readable upstream name unchanged", async () => {
@@ -536,8 +535,9 @@ describe("HIP-4 market search metadata", () => {
       {
         outcome: 1,
         name: "template:sportsContestWinner",
-        description: "competition:NBA|participantA:Detroit Pistons|participantB:Boston Celtics|scheduledStart:20261018-1700|sport:basketball",
+        description: "competition:NBA|participantA:Detroit Pistons|participantB:Boston Celtics|resolutionDeadline:20261019-1700|scheduledStart:20261018-1700|sport:basketball",
         venue: "out",
+        quoteToken: "USDC",
         sideSpecs: [{ name: "YES" }, { name: "NO" }],
       },
       {
@@ -545,19 +545,26 @@ describe("HIP-4 market search metadata", () => {
         name: "template:sportsTournamentParticipant",
         description: "participant:San Antonio Spurs",
         sideSpecs: [{ name: "YES" }, { name: "NO" }],
+        quoteToken: "USDC",
       },
       {
         outcome: 3,
         name: "template:sportsContestWinner",
-        description: "competition:NFL|participantA:Baltimore Ravens|participantB:Cleveland Browns|scheduledStart:20261018-1700|sport:football",
+        description: "competition:NFL|participantA:Baltimore Ravens|participantB:Cleveland Browns|resolutionDeadline:20261019-1700|scheduledStart:20261018-1700|sport:football",
         sideSpecs: [{ name: "YES" }, { name: "NO" }],
+        quoteToken: "USDC",
       },
       {
         outcome: 4,
         name: "template:sportsTotal",
-        description: "line:41.5|measure:points|participantA:Baltimore Ravens|participantB:Cleveland Browns|scheduledStart:20261018-1700|sport:football",
+        description: "line:41.5|measure:points|participantA:Baltimore Ravens|participantB:Cleveland Browns|resolutionDeadline:20261019-1700|scheduledStart:20261018-1700|sport:football",
         venue: "future-venue",
         sideSpecs: [{ name: "YES" }, { name: "NO" }],
+        quoteToken: "USDC",
+      },
+      {
+        outcome: 5, name: "Recurring Fallback", description: "resolutionDeadline:20261019-1700",
+        sideSpecs: [{ name: "YES" }, { name: "NO" }], quoteToken: "USDC",
       },
     ];
     vi.stubGlobal("fetch", vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
@@ -566,7 +573,10 @@ describe("HIP-4 market search metadata", () => {
         ? {
             outcomes,
             questions: [{
-              description: "competition:NBA|sport:basketball",
+              question: 9,
+              name: "template:sportsTournamentWinner",
+              description: "competition:NBA|resolutionDeadline:20261019-1700|season:2026|sport:basketball",
+              fallbackOutcome: 5,
               namedOutcomes: [2],
             }],
           }
@@ -580,7 +590,7 @@ describe("HIP-4 market search metadata", () => {
     const markets = await fetchMarketCatalog();
 
     expect(markets.find((market) => market.id === "1")).toMatchObject({
-      name: "Will Detroit Pistons beat Boston Celtics?",
+      name: "Will Detroit Pistons beat Boston Celtics on Oct 18, 2026?",
       searchTerms: ["NBA", "basketball"],
       category: "Sports",
       venue: "out",
@@ -619,8 +629,8 @@ describe("HIP-4 market classification", () => {
     const { isProtocolNativeOutcome } = await importClient();
 
     expect(isProtocolNativeOutcome({ name: "Recurring" })).toBe(true);
-    expect(isProtocolNativeOutcome({ name: "Recurring Fallback" })).toBe(true);
-    expect(isProtocolNativeOutcome({ name: "Recurring Named Outcome" })).toBe(true);
+    expect(isProtocolNativeOutcome({ name: "Recurring Fallback" })).toBe(false);
+    expect(isProtocolNativeOutcome({ name: "Recurring Named Outcome" })).toBe(false);
     expect(isProtocolNativeOutcome({ name: "template:sportsContestWinner" })).toBe(false);
     expect(isProtocolNativeOutcome({ name: "Recurring", venue: "out" })).toBe(false);
   });

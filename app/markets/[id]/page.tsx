@@ -78,7 +78,7 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
   const loginHref = `/login?next=${encodeURIComponent(alertConfigurationPath)}`;
   const movement = snapshot.source === "live" ? snapshot.movement24hByMarket[market.id] : undefined;
   const series = movement
-    ? await getMarketHistorySeries(market.id, snapshot.fetchedAt)
+    && market.identityKey ? await getMarketHistorySeries(market.id, market.identityKey, snapshot.fetchedAt)
       ?? snapshot.sparkline24hByMarket[market.id]
     : undefined;
   const MovementIcon = movement?.direction === "up"

@@ -71,17 +71,18 @@ export class RadarEngine {
     }
     const eligible = markets.filter((m) => (!m.closesAt || Date.parse(m.closesAt) > started)
       && subscriptions.some((s) => radarMatches(s, m)));
-    const ids = [...new Set(eligible.map((m) => m.id))].sort();
-    if (!ids.length || this.stopped) return;
+    const identities = [...new Set(eligible.map((m) => m.identityKey).filter((value): value is string => Boolean(value)))].sort();
+    if (!identities.length || this.stopped) return;
     const windows = [...new Set(subscriptions.filter((s) => !s.paused).map((s) => s.window_name))];
     // Load all required batches first. A failed batch cannot produce partial signals.
-    const samples = await this.store.observations(ids, new Date(bucketStart(started)).toISOString(), windows, started);
-    const current = new Map(samples.current.map((row) => [row.market_id, row]));
-    const history = new Map(windows.map((w) => [w, new Map((samples.history[w] ?? []).map((r) => [r.market_id, r]))]));
+    const samples = await this.store.observations(identities, new Date(bucketStart(started)).toISOString(), windows, started);
+    const current = new Map(samples.current.map((row) => [row.market_identity_key, row]));
+    const history = new Map(windows.map((w) => [w, new Map((samples.history[w] ?? []).map((r) => [r.market_identity_key, r]))]));
     const candidates: Candidate[] = [];
     for (const subscription of subscriptions) for (const market of eligible) {
       if (!radarMatches(subscription, market)) continue;
-      const c = current.get(market.id), b = history.get(subscription.window_name)?.get(market.id);
+      if (!market.identityKey) continue;
+      const c = current.get(market.identityKey), b = history.get(subscription.window_name)?.get(market.identityKey);
       if (!c || !b) continue;
       const points = radarMovement(c, b, subscription.window_name, this.now());
       if (points !== null && Math.abs(points) + 1e-9 >= Number(subscription.threshold_points))
@@ -120,7 +121,7 @@ export function createRadarStore(client: SupabaseClient): RadarStore {
   return {
     async subscriptions() {
       const { data, error, count } = await client.from("radar_subscriptions")
-        .select("id,user_id,target_kind,target,window_name,threshold_points,generation,paused", { count: "exact" })
+        .select("id,user_id,target_kind,target,market_identity_key,window_name,threshold_points,generation,paused", { count: "exact" })
         .eq("paused", false).order("id").limit(RADAR_MAX_SUBSCRIPTIONS + 1).abortSignal(AbortSignal.timeout(5_000));
       if (error) throw error;
       // PostgREST can truncate at its server row cap even with limit(1001).
@@ -137,14 +138,14 @@ export function createRadarStore(client: SupabaseClient): RadarStore {
         const batch = ids.slice(i, i + 300);
         jobs.push(async () => {
           const { data, error } = await client.from("market_probability_observations")
-            .select("market_id,bucket_at,observed_at,yes_probability").in("market_id", batch).eq("bucket_at", bucket)
+            .select("market_id,market_identity_key,bucket_at,observed_at,yes_probability").in("market_identity_key", batch).eq("bucket_at", bucket)
             .abortSignal(AbortSignal.timeout(5_000));
           if (error) throw error;
           current.push(...data);
         });
         for (const window of windows) jobs.push(async () => {
           const rule = MOVER_WINDOW_RULES[window];
-          const rows = await rpc<MarketProbabilityObservation[]>("closest_market_probability_observations", {
+          const rows = await rpc<MarketProbabilityObservation[]>("closest_identity_market_probability_observations", {
             p_market_ids: batch, p_target_at: new Date(now - rule.durationMs).toISOString(), p_tolerance_seconds: rule.toleranceMs / 1000,
           });
           (history[window] ??= []).push(...rows);
@@ -157,8 +158,9 @@ export function createRadarStore(client: SupabaseClient): RadarStore {
         }, defaultSupabaseRetryOptions)));
       return { current, history };
     },
-    claim(c, event) { return rpc<boolean>("claim_radar_event", {
+    claim(c, event) { return rpc<boolean>("claim_radar_event_with_identity", {
       p_subscription: c.subscription.id, p_generation: c.subscription.generation, p_market: c.market.id,
+      p_market_identity_key: c.market.identityKey,
       p_current_bucket: c.current.bucket_at, p_baseline_bucket: c.baseline.bucket_at, p_event: event,
     }); },
     begin(event) { return rpc<number | null>("begin_radar_delivery", { p_event: event }); },

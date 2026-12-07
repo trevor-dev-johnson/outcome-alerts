@@ -17,6 +17,7 @@ export interface RadarSubscription {
   id: string;
   target_kind: "market" | "category";
   target: string;
+  market_identity_key?: string | null;
   window_name: MoverWindow;
   threshold_points: number;
   generation: number;
@@ -33,7 +34,8 @@ export function radarCategories(market: Market): string[] {
 
 export function radarMatches(subscription: RadarSubscription, market: Market) {
   return !subscription.paused && (subscription.target_kind === "market"
-    ? subscription.target === market.id
+    ? subscription.target === market.id && Boolean(market.identityKey)
+      && subscription.market_identity_key === market.identityKey
     : radarCategories(market).includes(subscription.target));
 }
 
@@ -52,7 +54,8 @@ export function radarMovement(
   window: MoverWindow,
   now: number,
 ) {
-  if (!validObservation(current) || !validObservation(baseline) || current.market_id !== baseline.market_id) return null;
+  if (!validObservation(current) || !validObservation(baseline) || current.market_id !== baseline.market_id
+    || current.market_identity_key !== baseline.market_identity_key) return null;
   const currentAt = Date.parse(current.observed_at);
   const baselineAt = Date.parse(baseline.observed_at);
   const rule = MOVER_WINDOW_RULES[window];

@@ -26,7 +26,7 @@ beforeEach(() => {
   mocks.markets.mockResolvedValue({
     source: "live",
     fetchedAt: new Date().toISOString(),
-    markets: [{ id: "1", name: "Team names only", searchTerms: ["NBA"], yesPrice: 0.4, noPrice: 0.6 }],
+    markets: [{ id: "1", identityKey: `hip4:1:${"a".repeat(64)}`, name: "Team names only", searchTerms: ["NBA"], yesPrice: 0.4, noPrice: 0.6 }],
   });
 });
 describe("Radar actions", () => {
@@ -40,7 +40,10 @@ describe("Radar actions", () => {
   });
   it("saves opt-in with caller-derived identity only", async () => {
     expect(await createRadarSubscription({}, form({ user_id: "forged-user" }))).toHaveProperty("success");
-    expect(mocks.rpc).toHaveBeenCalledWith("create_radar_subscription", { p_kind: "category", p_target: "NBA", p_window: "1h", p_threshold: 5, p_consent: true });
+    expect(mocks.rpc).toHaveBeenCalledWith("create_radar_subscription", {
+      p_kind: "category", p_target: "NBA", p_market_identity_key: null,
+      p_window: "1h", p_threshold: 5, p_consent: true,
+    });
   });
   it("blocks anonymous and preview mutations before a database call", async () => {
     for (const viewer of [null, { id: "preview", preview: true }]) {
@@ -56,7 +59,7 @@ describe("Radar actions", () => {
     mocks.markets.mockResolvedValue({
       source: "stale",
       fetchedAt: new Date(Date.now() - 60_001).toISOString(),
-      markets: [{ id: "1", name: "Team names only", searchTerms: ["NBA"], yesPrice: 0.4, noPrice: 0.6 }],
+      markets: [{ id: "1", identityKey: `hip4:1:${"a".repeat(64)}`, name: "Team names only", searchTerms: ["NBA"], yesPrice: 0.4, noPrice: 0.6 }],
     });
     expect(await createRadarSubscription({}, form())).toHaveProperty("error");
     expect(mocks.rpc).not.toHaveBeenCalled();
@@ -65,7 +68,7 @@ describe("Radar actions", () => {
     mocks.markets.mockResolvedValue({
       source: "live",
       fetchedAt: new Date(Date.now() - 30_000).toISOString(),
-      markets: [{ id: "1", name: "Team names only", searchTerms: ["NBA"], yesPrice: 0.4, noPrice: 0.6 }],
+      markets: [{ id: "1", identityKey: `hip4:1:${"a".repeat(64)}`, name: "Team names only", searchTerms: ["NBA"], yesPrice: 0.4, noPrice: 0.6 }],
     });
     expect(await createRadarSubscription({}, form())).toHaveProperty("success");
 
