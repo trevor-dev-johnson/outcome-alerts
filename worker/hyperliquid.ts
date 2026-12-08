@@ -1,7 +1,9 @@
 import WebSocket from "ws";
 import type { BookQuote } from "@/lib/price-quality";
+import { privacySafeError } from "./logging";
 
 type QuoteHandler = (quote: BookQuote) => void | Promise<void>;
+type StreamStatusHandler = (status: "connecting" | "connected" | "disconnected" | "error" | "stopped") => void;
 
 export const HYPERLIQUID_HEARTBEAT_INTERVAL_MS = 50_000;
 
@@ -12,10 +14,13 @@ export class HyperliquidStream {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private reconnectAttempt = 0;
   private stopped = true;
+  private pendingQuotes = new Map<string, BookQuote>();
+  private processingCoins = new Set<string>();
 
   constructor(
     private readonly url: string,
     private readonly onQuote: QuoteHandler,
+    private readonly onStatus: StreamStatusHandler = () => undefined,
   ) {}
 
   start() {
@@ -29,6 +34,8 @@ export class HyperliquidStream {
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.clearHeartbeat();
+    this.pendingQuotes.clear();
+    this.onStatus("stopped");
     const socket = this.socket;
     this.socket = null;
     socket?.close();
@@ -43,25 +50,31 @@ export class HyperliquidStream {
 
   private connect() {
     if (this.stopped) return;
-    console.info("hyperliquid_connecting", { url: this.url, attempt: this.reconnectAttempt + 1 });
+    console.info("hyperliquid_connecting", { attempt: this.reconnectAttempt + 1 });
+    this.onStatus("connecting");
     const socket = new WebSocket(this.url);
     this.socket = socket;
     socket.on("open", () => {
       if (this.socket !== socket || this.stopped) return;
       this.reconnectAttempt = 0;
       console.info("hyperliquid_connected", { subscriptions: this.coins.size });
+      this.onStatus("connected");
       for (const coin of this.coins) this.send("subscribe", coin);
       this.startHeartbeat(socket);
     });
     socket.on("message", (raw) => {
       if (this.socket === socket) this.handleMessage(String(raw));
     });
-    socket.on("error", (error) => console.error("hyperliquid_socket_error", { error: error.message }));
+    socket.on("error", (error) => {
+      this.onStatus("error");
+      console.error("hyperliquid_socket_error", { error: privacySafeError(error) });
+    });
     socket.on("close", (code) => {
       if (this.socket !== socket) return;
       this.socket = null;
       this.clearHeartbeat();
       console.warn("hyperliquid_disconnected", { code });
+      this.onStatus("disconnected");
       if (this.stopped) return;
       const delay = Math.min(30_000, 1_000 * 2 ** this.reconnectAttempt++) + Math.floor(Math.random() * 500);
       this.reconnectTimer = setTimeout(() => {
@@ -111,12 +124,41 @@ export class HyperliquidStream {
         const size = Number(level?.sz);
         return Number.isFinite(price) && Number.isFinite(size) && size > 0 ? price : null;
       };
-      void this.onQuote({
+      this.enqueueQuote({
         coin: message.data.coin,
         observedAt: Number(message.data.time),
         bestBid: parseLevel(bid),
         bestAsk: parseLevel(ask),
       });
-    } catch (error) { console.warn("hyperliquid_message_invalid", { error: error instanceof Error ? error.message : String(error) }); }
+    } catch (error) { console.warn("hyperliquid_message_invalid", { error: privacySafeError(error) }); }
+  }
+
+  private enqueueQuote(quote: BookQuote) {
+    if (this.stopped || !this.coins.has(quote.coin)) return;
+    // Keep only the newest waiting quote per subscribed coin. This bounds memory
+    // while preserving per-coin ordering through slow database/delivery work.
+    this.pendingQuotes.set(quote.coin, quote);
+    if (this.processingCoins.has(quote.coin)) return;
+    this.processingCoins.add(quote.coin);
+    void this.processCoin(quote.coin);
+  }
+
+  private async processCoin(coin: string) {
+    try {
+      while (!this.stopped) {
+        const quote = this.pendingQuotes.get(coin);
+        if (!quote) break;
+        this.pendingQuotes.delete(coin);
+        try { await this.onQuote(quote); }
+        catch (error) {
+          console.error("hyperliquid_quote_handler_failed", {
+            error: privacySafeError(error),
+          });
+        }
+      }
+    } finally {
+      this.processingCoins.delete(coin);
+      if (!this.stopped && this.pendingQuotes.has(coin)) this.enqueueQuote(this.pendingQuotes.get(coin)!);
+    }
   }
 }

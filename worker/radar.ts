@@ -112,7 +112,7 @@ export class RadarEngine {
   }
 }
 
-export function createRadarStore(client: SupabaseClient): RadarStore {
+export function createRadarStore(client: SupabaseClient, workerLeaseHolderId: string): RadarStore {
   async function rpc<T>(name: string, args: Record<string, unknown>): Promise<T> {
     const { data, error } = await client.rpc(name, args).abortSignal(AbortSignal.timeout(5_000));
     if (error) throw error;
@@ -159,13 +159,20 @@ export function createRadarStore(client: SupabaseClient): RadarStore {
         }, defaultSupabaseRetryOptions)));
       return { current, history };
     },
-    claim(c, event) { return rpc<boolean>("claim_radar_event_with_identity", {
+    claim(c, event) { return rpc<boolean>("claim_radar_event_with_worker_lease", {
       p_subscription: c.subscription.id, p_generation: c.subscription.generation, p_market: c.market.id,
       p_market_identity_key: c.market.identityKey,
+      p_holder_id: workerLeaseHolderId,
       p_current_bucket: c.current.bucket_at, p_baseline_bucket: c.baseline.bucket_at, p_event: event,
     }); },
-    begin(event) { return rpc<number | null>("begin_radar_delivery", { p_event: event }); },
-    finish(event, status) { return rpc<void>("finish_radar_delivery", { p_event: event, p_status: status }); },
+    begin(event) { return rpc<number | null>("begin_radar_delivery_with_worker_lease", {
+      p_event: event, p_holder_id: workerLeaseHolderId,
+    }); },
+    async finish(event, status) {
+      await rpc<void>("finish_radar_delivery_with_worker_lease", {
+        p_event: event, p_status: status, p_holder_id: workerLeaseHolderId,
+      });
+    },
     async prune(before) {
       const { error } = await client.from("radar_events").delete().lt("created_at", before).abortSignal(AbortSignal.timeout(5_000));
       if (error) throw error;

@@ -32,6 +32,14 @@ describe("alert synchronization interval", () => {
   it("continues to honor an explicit deployment override", () => {
     expect(getAlertSyncInterval("45000")).toBe(45_000);
   });
+
+  it("prevents malformed or unbounded overrides from creating a hot loop", () => {
+    expect(getAlertSyncInterval("")).toBe(30_000);
+    expect(getAlertSyncInterval("not-a-number")).toBe(30_000);
+    expect(getAlertSyncInterval("0")).toBe(30_000);
+    expect(getAlertSyncInterval("4999")).toBe(30_000);
+    expect(getAlertSyncInterval("300001")).toBe(30_000);
+  });
 });
 
 describe("worker shutdown timeout", () => {

@@ -76,8 +76,11 @@ class FakeSupabase {
   from(table: string) { return new FakeQuery(this, table); }
 
   async rpc(name: string, params: Record<string, unknown>): Promise<QueryResult<unknown>> {
-    if (name === "claim_alert_delivery_for_identity") {
+    if (name === "claim_alert_delivery_with_worker_lease") {
       this.claimCalls += 1;
+      if (params.p_holder_id !== "11111111-1111-4111-8111-111111111111") {
+        return { data: null, error: null };
+      }
       const alertId = String(params.p_alert_id);
       const armGeneration = Number(params.p_arm_generation);
       const claimId = String(params.p_claim_id);
@@ -111,8 +114,11 @@ class FakeSupabase {
       return { data: this.telegramChatId, error: null };
     }
 
-    if (name === "complete_alert_delivery_for_generation") {
+    if (name === "complete_alert_delivery_with_worker_lease") {
       this.completeCalls += 1;
+      if (params.p_holder_id !== "11111111-1111-4111-8111-111111111111") {
+        return { data: false, error: null };
+      }
       if (this.completionGate) await this.completionGate;
       if (this.completionFailuresRemaining > 0) {
         this.completionFailuresRemaining -= 1;
@@ -195,6 +201,7 @@ function setup(database: FakeSupabase, options: {
       deliveryEnabled: options.deliveryEnabled,
       requireFreshBaseline: options.requireFreshBaseline,
       onDeliveryAttempt: options.onDeliveryAttempt,
+      workerLeaseHolderId: "11111111-1111-4111-8111-111111111111",
       retry: {
         maxAttempts: options.maxAttempts ?? 4,
         baseDelayMs: 1,

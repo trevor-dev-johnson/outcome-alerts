@@ -1,4 +1,6 @@
 export const DEFAULT_ALERT_SYNC_INTERVAL_MS = 30_000;
+export const MIN_ALERT_SYNC_INTERVAL_MS = 5_000;
+export const MAX_ALERT_SYNC_INTERVAL_MS = 300_000;
 export const DEFAULT_WORKER_SHUTDOWN_TIMEOUT_MS = 20_000;
 export const MAX_WORKER_SHUTDOWN_TIMEOUT_MS = 120_000;
 
@@ -16,7 +18,11 @@ export function getAlertDeliveryMode(value = process.env.ALERT_DELIVERY_MODE): A
 }
 
 export function getAlertSyncInterval(value = process.env.ALERT_SYNC_INTERVAL_MS) {
-  return Number(value ?? DEFAULT_ALERT_SYNC_INTERVAL_MS);
+  if (value == null || value.trim() === "") return DEFAULT_ALERT_SYNC_INTERVAL_MS;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= MIN_ALERT_SYNC_INTERVAL_MS && parsed <= MAX_ALERT_SYNC_INTERVAL_MS
+    ? parsed
+    : DEFAULT_ALERT_SYNC_INTERVAL_MS;
 }
 
 export function getWorkerShutdownTimeout(value = process.env.WORKER_SHUTDOWN_TIMEOUT_MS) {

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Bot, GrammyError } from "grammy";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Alert } from "@/lib/types";
+import { privacySafeError } from "./logging";
 import { formatProbability } from "@/lib/format";
 import { getHyperliquidMarketUrl } from "@/lib/hyperliquid/market-url";
 
@@ -16,10 +17,10 @@ export function createTelegramBot(token: string, supabase: SupabaseClient) {
     const { data, error } = await supabase.rpc("consume_telegram_connection_token", {
       p_token_hash: tokenHash, p_telegram_user_id: String(sender.id), p_telegram_chat_id: String(ctx.chat.id), p_telegram_username: sender.username ?? null,
     });
-    if (error || !data) { console.warn("telegram_connection_rejected", { telegramUserId: sender.id, error: error?.message }); await ctx.reply("This connection link is invalid or expired. Create a new one in oddsup settings."); return; }
+    if (error || !data) { console.warn("telegram_connection_rejected", { error: privacySafeError(error) }); await ctx.reply("This connection link is invalid or expired. Create a new one in oddsup settings."); return; }
     await ctx.reply("✅ Telegram connected. Your oddsup alerts will arrive here.");
   });
-  bot.catch((error) => console.error("telegram_bot_error", { error: error.error instanceof Error ? error.error.message : String(error.error) }));
+  bot.catch((error) => console.error("telegram_bot_error", { error: privacySafeError(error.error) }));
   return bot;
 }
 

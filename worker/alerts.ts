@@ -5,6 +5,7 @@ import { didCrossThreshold } from "@/lib/alerts/evaluate";
 import type { Alert } from "@/lib/types";
 import { defaultSupabaseRetryOptions, type RetryOptions, withRetry } from "./retry";
 import { classifyTelegramSendFailure, sendAlert } from "./telegram";
+import { privacySafeError } from "./logging";
 
 const BASELINE_CHECKPOINT_MS = 5 * 60_000;
 const BASELINE_RETRY_COOLDOWN_MS = 30_000;
@@ -19,6 +20,7 @@ interface AlertEvaluatorOptions {
   requireFreshBaseline?: boolean;
   onDeliveryAttempt?: () => void;
   marketIdentityForCoin?: (coin: string) => string | null;
+  workerLeaseHolderId?: string;
 }
 function coinFor(alert: Alert) {
   return alert.outcome === "YES" ? alert.yes_coin : alert.no_coin;
@@ -44,6 +46,7 @@ export class AlertEvaluator {
   private readonly requireFreshBaseline: boolean;
   private readonly onDeliveryAttempt: () => void;
   private readonly marketIdentityForCoin: (coin: string) => string | null;
+  private readonly workerLeaseHolderId: string | null;
 
   constructor(
     private readonly supabase: SupabaseClient,
@@ -59,6 +62,7 @@ export class AlertEvaluator {
     this.requireFreshBaseline = options.requireFreshBaseline ?? false;
     this.onDeliveryAttempt = options.onDeliveryAttempt ?? (() => undefined);
     this.marketIdentityForCoin = options.marketIdentityForCoin ?? (() => null);
+    this.workerLeaseHolderId = options.workerLeaseHolderId ?? null;
   }
 
   private async request<T>(name: string, operation: () => PromiseLike<{ data: T; error: unknown }>) {
@@ -154,34 +158,33 @@ export class AlertEvaluator {
       let phase: "claim" | "telegram" | "completion" = "claim";
       try {
         const chatId = await this.request("alert_delivery_claim", () =>
-          this.supabase.rpc("claim_alert_delivery_for_identity", {
+          this.supabase.rpc("claim_alert_delivery_with_worker_lease", {
             p_alert_id: alert.id,
             p_arm_generation: alert.arm_generation,
             p_claim_id: claimId,
             p_current_price: currentPrice,
             p_market_identity_key: alert.market_identity_key,
+            p_holder_id: this.workerLeaseHolderId,
           }),
         );
 
         if (chatId != null) {
           this.alerts.delete(alert.id);
-          console.info("alert_delivery_claimed", {
-            alertId: alert.id,
-            armGeneration: alert.arm_generation,
-          });
+          console.info("alert_delivery_claimed");
           phase = "telegram";
           this.onDeliveryAttempt();
           await sendAlert(this.bot, String(chatId), alert, currentPrice);
           phase = "completion";
           const completed = await this.request("alert_delivery_complete", () =>
-            this.supabase.rpc("complete_alert_delivery_for_generation", {
+            this.supabase.rpc("complete_alert_delivery_with_worker_lease", {
               p_alert_id: alert.id,
               p_arm_generation: alert.arm_generation,
               p_claim_id: claimId,
+              p_holder_id: this.workerLeaseHolderId,
             }),
           );
           if (!completed) throw new Error("The delivery claim could not be completed.");
-          console.info("alert_triggered", { alertId:alert.id, marketId:alert.market_id, currentPrice });
+          console.info("alert_triggered");
           return;
         }
       } catch (error) {
@@ -201,13 +204,10 @@ export class AlertEvaluator {
             ? "alert_delivery_failed"
             : "alert_delivery_uncertain",
           {
-            alertId: alert.id,
-            marketId: alert.market_id,
-            armGeneration: alert.arm_generation,
             deliveryState,
             telegramAttempted: phase !== "claim",
             automaticRetry: false,
-            error: error instanceof Error ? error.message : String(error),
+            error: privacySafeError(error),
           },
         );
         return;
@@ -243,7 +243,7 @@ export class AlertEvaluator {
       this.nextBaselineAttempt.delete(alert.id);
     } catch (error) {
       this.nextBaselineAttempt.set(alert.id, now + this.baselineRetryCooldownMs);
-      console.error("alert_baseline_update_failed", { alertId:alert.id, error:error instanceof Error ? error.message : String(error) });
+      console.error("alert_baseline_update_failed", { error: privacySafeError(error) });
     }
   }
 }

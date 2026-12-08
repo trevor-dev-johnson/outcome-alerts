@@ -3,6 +3,10 @@ import type { HyperliquidStream } from "./hyperliquid";
 import type { MarketHistoryRecorder } from "./history";
 import type { AlertDeliveryMode } from "./config";
 import type { WorkerHealthReporter } from "./health";
+import type { WorkerLease } from "./lease";
+import { privacySafeError } from "./logging";
+
+type ShutdownReason = "SIGINT" | "SIGTERM" | "LEASE_LOST" | "BOT_STOPPED";
 
 type RuntimeBot = {
   start(options: { onStart: (botInfo: { username: string }) => void }): Promise<void>;
@@ -17,30 +21,25 @@ type RuntimeOptions = {
   shutdownTimeoutMs: number;
   deliveryMode: AlertDeliveryMode;
   historyEnabled: boolean;
-  health: Pick<WorkerHealthReporter, "start" | "stop">;
+  health: Pick<WorkerHealthReporter, "start" | "stop" | "recordWorkerLease" | "recordOperationFailure">;
+  lease: WorkerLease;
+  leaseHeartbeatMs: number;
   additionalCoins?: () => Iterable<string>;
   exit?: (code: number) => void;
   radar?: { run: () => Promise<void>; stop: () => void };
 };
 
-function describeError(error: unknown) {
-  if (error instanceof Error) return error.message;
-  if (typeof error === "object" && error !== null) {
-    try { return JSON.stringify(error); }
-    catch { return "Unknown object error"; }
-  }
-  return String(error);
-}
-
 export class WorkerRuntime {
   private acceptingWork = true;
   private alertTimer: ReturnType<typeof setInterval> | null = null;
   private historyTimer: ReturnType<typeof setInterval> | null = null;
+  private leaseTimer: ReturnType<typeof setInterval> | null = null;
   private activeOperations = new Set<Promise<void>>();
   private botPolling: Promise<void> | null = null;
   private shutdownPromise: Promise<void> | null = null;
   private readonly exit: (code: number) => void;
   private alertCoins = new Set<string>();
+  private activeByName = new Map<string, Promise<void>>();
 
   constructor(
     private readonly evaluator: RuntimeEvaluator,
@@ -53,7 +52,10 @@ export class WorkerRuntime {
   }
 
   async start() {
+    if (!await this.options.lease.acquire()) throw new Error("worker_lease_unavailable");
+    this.options.health.recordWorkerLease("active");
     this.options.health.start();
+    this.leaseTimer = setInterval(() => { void this.renewLease(); }, this.options.leaseHeartbeatMs);
     const startup: Promise<void>[] = [];
     if (this.options.deliveryMode === "active") startup.push(this.syncAlerts());
     if (this.options.historyEnabled) startup.push(this.syncMarketHistory());
@@ -70,26 +72,48 @@ export class WorkerRuntime {
       this.historyTimer = setInterval(() => { void this.syncMarketHistory(); }, this.options.historyIntervalMs);
     }
     this.botPolling = this.bot.start({
-      onStart: ({ username }) => console.info("telegram_bot_started", { username }),
+      onStart: () => console.info("telegram_bot_started"),
     }).catch((error) => {
-      console.error("telegram_bot_stopped_unexpectedly", { error: describeError(error) });
+      console.error("telegram_bot_stopped_unexpectedly", { error: privacySafeError(error) });
+      if (this.acceptingWork) void this.requestShutdown("BOT_STOPPED");
     });
   }
 
-  requestShutdown(signal: "SIGINT" | "SIGTERM") {
+  requestShutdown(signal: ShutdownReason) {
     if (!this.shutdownPromise) this.shutdownPromise = this.shutdown(signal);
     return this.shutdownPromise;
   }
 
   private runTracked(name: string, operation: () => Promise<void>) {
     if (!this.acceptingWork) return Promise.resolve();
+    const existing = this.activeByName.get(name);
+    if (existing) return existing;
     const task = (async () => {
       try { await operation(); }
-      catch (error) { console.error(`${name}_failed`, { error: describeError(error) }); }
+      catch (error) {
+        this.options.health.recordOperationFailure();
+        console.error(`${name}_failed`, { error: privacySafeError(error) });
+      }
     })();
+    this.activeByName.set(name, task);
     this.activeOperations.add(task);
-    void task.finally(() => this.activeOperations.delete(task));
+    void task.finally(() => {
+      this.activeOperations.delete(task);
+      this.activeByName.delete(name);
+    });
     return task;
+  }
+
+  private renewLease() {
+    return this.runTracked("worker_lease_renew", async () => {
+      let renewed = false;
+      try { renewed = await this.options.lease.renew(); }
+      catch (error) { console.error("worker_lease_renew_failed", { error: privacySafeError(error) }); }
+      if (!renewed && this.acceptingWork) {
+        this.options.health.recordWorkerLease("lost");
+        void this.requestShutdown("LEASE_LOST");
+      }
+    });
   }
 
   private syncAlerts() {
@@ -108,10 +132,7 @@ export class WorkerRuntime {
       if (this.acceptingWork && result.inserted > 0 && this.options.radar) {
         // Track for shutdown, but do not hold up WebSocket/polling startup.
         const radar = this.options.radar;
-        void this.runTracked("radar_cycle", async () => {
-          try { await radar.run(); }
-          catch { console.error("radar_cycle_failed"); }
-        });
+        void this.runTracked("radar_cycle", () => radar.run());
       }
     });
   }
@@ -123,13 +144,15 @@ export class WorkerRuntime {
     this.stream.setCoins(coins);
   }
 
-  private async shutdown(signal: "SIGINT" | "SIGTERM") {
+  private async shutdown(signal: ShutdownReason) {
     console.info("worker_stopping", { signal, timeoutMs: this.options.shutdownTimeoutMs });
     this.acceptingWork = false;
     if (this.alertTimer) clearInterval(this.alertTimer);
     if (this.historyTimer) clearInterval(this.historyTimer);
+    if (this.leaseTimer) clearInterval(this.leaseTimer);
     this.alertTimer = null;
     this.historyTimer = null;
+    this.leaseTimer = null;
 
     this.evaluator.beginShutdown();
     this.options.health.stop();
@@ -138,7 +161,7 @@ export class WorkerRuntime {
 
     const stopBot = Promise.resolve()
       .then(() => this.bot.stop())
-      .catch((error) => console.error("telegram_bot_stop_failed", { error: describeError(error) }));
+      .catch((error) => console.error("telegram_bot_stop_failed", { error: privacySafeError(error) }));
     const drain = Promise.allSettled([
       ...this.activeOperations,
       this.evaluator.drain(),
@@ -161,6 +184,14 @@ export class WorkerRuntime {
     } else {
       console.info("worker_stopped", { signal });
     }
-    this.exit(0);
+    if (outcome === "drained") {
+      try {
+        await this.options.lease.release();
+        this.options.health.recordWorkerLease("released");
+      } catch (error) {
+        console.error("worker_lease_release_failed", { error: privacySafeError(error) });
+      }
+    }
+    this.exit(signal === "SIGINT" || signal === "SIGTERM" ? 0 : 1);
   }
 }

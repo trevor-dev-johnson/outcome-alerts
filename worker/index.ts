@@ -11,6 +11,9 @@ import type { Market } from "@/lib/types";
 import { RadarEngine, createRadarStore } from "./radar";
 import { checkWorkerSchemaCompatibility } from "./schema";
 import { QualifiedMarketPipeline } from "./price-pipeline";
+import { createSupabaseWorkerLease, WORKER_LEASE_HEARTBEAT_MS } from "./lease";
+import { isMarketMetadataIntegrityError } from "@/lib/market-identity";
+import { privacySafeError } from "./logging";
 
 const QUALIFIED_SNAPSHOT_INTERVAL_MS = 30_000;
 
@@ -22,22 +25,29 @@ async function main() {
     ? "active"
     : "suspended";
   const health = new WorkerHealthReporter(getSourceCommit(), deliveryMode, schemaCompatibility);
+  if (schemaCompatibility !== "compatible") throw new Error("worker_schema_incompatible");
+  const lease = createSupabaseWorkerLease(supabase);
   const bot = createTelegramBot(requireServerEnv("TELEGRAM_BOT_TOKEN"), supabase);
   const evaluator = new AlertEvaluator(supabase, bot, {
     deliveryEnabled: () => deliveryMode === "active",
     requireFreshBaseline: true,
     onDeliveryAttempt: () => health.recordDeliveryAttempt(),
+    workerLeaseHolderId: lease.holderId,
   });
   const radarConfig = getRadarDeliveryConfig();
   const radarOn = deliveryMode === "active" && radarConfig.enabled;
   let recordedMarkets: Market[] = [];
   const prices = new QualifiedMarketPipeline();
-  const radar = radarOn ? new RadarEngine(createRadarStore(supabase),
+  const radar = radarOn ? new RadarEngine(createRadarStore(supabase, lease.holderId),
     (chat, text, signal) => bot.api.sendMessage(chat, text, { link_preview_options: { is_disabled: true } },
       signal as unknown as Parameters<typeof bot.api.sendMessage>[3]), true, Date.now, {},
     radarConfig.mode === "canary" ? { mode: "canary", userIds: radarConfig.userIds } : { mode: "global" }) : null;
   const loadQualifiedMarkets = async () => {
-    await prices.refreshCatalog();
+    try { await prices.refreshCatalog(); }
+    catch (error) {
+      if (isMarketMetadataIntegrityError(error)) health.recordIdentityConflict();
+      throw error;
+    }
     recordedMarkets = prices.qualifiedMarkets();
     return recordedMarkets;
   };
@@ -45,13 +55,16 @@ async function main() {
   const stream = new HyperliquidStream(process.env.HYPERLIQUID_WS_URL ?? "wss://api.hyperliquid.xyz/ws", async (quote) => {
     health.recordObservation();
     const update = prices.updateQuote(quote);
-    if (!update) return;
+    if (!update) { health.recordRejectedObservation(); return; }
     health.recordQualifiedObservation();
+    if (!update.continuous) health.recordContinuityReset();
     await Promise.all([
       evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, { allowCrossing: update.continuous, marketIdentityKey: update.market.identityKey }),
       evaluator.onPrice(update.market.noCoin, update.price.noProbability, { allowCrossing: update.continuous, marketIdentityKey: update.market.identityKey }),
     ]);
-  });
+  }, (status) => health.recordUpstreamAvailability(
+    status === "connected" ? "available" : status === "stopped" ? "stopped" : "unavailable",
+  ));
   const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
     alertSyncIntervalMs: getAlertSyncInterval(),
     historyIntervalMs: QUALIFIED_SNAPSHOT_INTERVAL_MS,
@@ -60,6 +73,8 @@ async function main() {
     historyEnabled: schemaCompatibility === "compatible",
     additionalCoins: () => prices.coins(),
     health,
+    lease,
+    leaseHeartbeatMs: WORKER_LEASE_HEARTBEAT_MS,
     radar: radar ? { run: () => radar.run(recordedMarkets), stop: () => radar.stop() } : undefined,
   });
   process.once("SIGINT", () => { void runtime.requestShutdown("SIGINT"); });
@@ -68,6 +83,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("worker_start_failed", { error:error instanceof Error ? error.message : String(error) });
+  console.error("worker_start_failed", { error: privacySafeError(error) });
   process.exit(1);
 });

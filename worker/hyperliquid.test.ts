@@ -148,6 +148,7 @@ describe("Hyperliquid alert price stream", () => {
   it("preserves one-sided books as unknown levels and ignores legacy asset contexts", () => {
     const onQuote = vi.fn();
     const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
+    stream.setCoins(["#1010"]);
     stream.start();
     const socket = websocketState.instances[0];
     socket.emit("open");
@@ -158,6 +159,28 @@ describe("Hyperliquid alert price stream", () => {
     }));
     expect(onQuote).toHaveBeenCalledOnce();
     expect(onQuote).toHaveBeenCalledWith({ coin: "#1010", observedAt: 1_800_000_000_000, bestBid: null, bestAsk: null });
+    stream.stop();
+  });
+
+  it("bounds slow quote handling to the active and newest waiting quote per coin", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const onQuote = vi.fn(async (quote: { observedAt: number }) => {
+      expect(quote.observedAt).toBeGreaterThan(0);
+      return gate;
+    });
+    const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
+    stream.setCoins(["#1010"]);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    for (const time of [1, 2, 3]) socket.emit("message", JSON.stringify({
+      channel: "bbo", data: { coin: "#1010", time, bbo: [{ px: "0.4", sz: "1" }, { px: "0.5", sz: "1" }] },
+    }));
+    expect(onQuote).toHaveBeenCalledTimes(1);
+    release();
+    await vi.waitFor(() => expect(onQuote).toHaveBeenCalledTimes(2));
+    expect(onQuote.mock.calls[1][0].observedAt).toBe(3);
     stream.stop();
   });
 });

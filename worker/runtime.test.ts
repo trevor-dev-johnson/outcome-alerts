@@ -16,6 +16,7 @@ function harness(options: {
   record?: () => Promise<{ inserted: number; cleaned: boolean }>;
   drain?: () => Promise<void>;
   radar?: { run: () => Promise<void>; stop: () => void };
+  botStart?: () => Promise<void>;
 } = {}) {
   const polling = deferred<void>();
   const evaluator = {
@@ -32,11 +33,12 @@ function harness(options: {
     record: vi.fn(options.record ?? (async () => ({ inserted: 1, cleaned: false }))),
   };
   const bot = {
-    start: vi.fn(() => polling.promise),
+    start: vi.fn(options.botStart ?? (() => polling.promise)),
     stop: vi.fn(async () => { polling.resolve(); }),
   };
   const exit = vi.fn();
-  const health = { start: vi.fn(), stop: vi.fn() };
+  const health = { start: vi.fn(), stop: vi.fn(), recordWorkerLease: vi.fn(), recordOperationFailure: vi.fn() };
+  const lease = { holderId: "lease-holder", acquire: vi.fn(async () => true), renew: vi.fn(async () => true), release: vi.fn(async () => undefined) };
   const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
     alertSyncIntervalMs: 30_000,
     historyIntervalMs: 300_000,
@@ -44,10 +46,12 @@ function harness(options: {
     deliveryMode: "active",
     historyEnabled: true,
     health,
+    lease,
+    leaseHeartbeatMs: 20_000,
     exit,
     radar: options.radar,
   });
-  return { runtime, evaluator, stream, history, bot, health, exit };
+  return { runtime, evaluator, stream, history, bot, health, lease, exit };
 }
 
 beforeEach(() => {
@@ -63,6 +67,47 @@ afterEach(() => {
 });
 
 describe("WorkerRuntime graceful shutdown", () => {
+  it("starts no process surface when another worker holds the lease", async () => {
+    const { runtime, stream, bot, health, lease } = harness();
+    lease.acquire.mockResolvedValue(false);
+    await expect(runtime.start()).rejects.toThrow("worker_lease_unavailable");
+    expect(stream.start).not.toHaveBeenCalled();
+    expect(bot.start).not.toHaveBeenCalled();
+    expect(health.start).not.toHaveBeenCalled();
+  });
+
+  it("stops with failure when lease renewal is lost", async () => {
+    const { runtime, stream, bot, lease, health, exit } = harness();
+    lease.renew.mockResolvedValue(false);
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+    expect(stream.stop).toHaveBeenCalledTimes(1);
+    expect(bot.stop).toHaveBeenCalledTimes(1);
+    expect(health.recordWorkerLease).toHaveBeenCalledWith("lost");
+    expect(lease.release).toHaveBeenCalledTimes(1);
+  });
+
+  it("exits for restart when Telegram polling stops unexpectedly", async () => {
+    const { runtime, stream, exit } = harness({ botStart: async () => { throw new Error("polling stopped"); } });
+    await runtime.start();
+    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(1));
+    expect(stream.stop).toHaveBeenCalledTimes(1);
+  });
+
+  it("coalesces overlapping scheduled synchronization work", async () => {
+    const refresh = deferred<Set<string>>();
+    let calls = 0;
+    const { runtime, evaluator } = harness({
+      refresh: async () => calls++ === 0 ? new Set(["#10"]) : refresh.promise,
+    });
+    await runtime.start();
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(2);
+    refresh.resolve(new Set(["#10"]));
+    await runtime.requestShutdown("SIGTERM");
+  });
+
   it("starts no delivery or history work while suspended", async () => {
     const polling = deferred<void>();
     const evaluator = { refresh: vi.fn(), beginShutdown: vi.fn(), drain: vi.fn(async () => undefined) };
@@ -72,7 +117,8 @@ describe("WorkerRuntime graceful shutdown", () => {
       start: vi.fn(() => polling.promise),
       stop: vi.fn(async () => { polling.resolve(); }),
     };
-    const health = { start: vi.fn(), stop: vi.fn() };
+    const health = { start: vi.fn(), stop: vi.fn(), recordWorkerLease: vi.fn(), recordOperationFailure: vi.fn() };
+    const lease = { holderId: "lease-holder", acquire: vi.fn(async () => true), renew: vi.fn(async () => true), release: vi.fn(async () => undefined) };
     const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
       alertSyncIntervalMs: 30_000,
       historyIntervalMs: 300_000,
@@ -80,6 +126,8 @@ describe("WorkerRuntime graceful shutdown", () => {
       deliveryMode: "suspended",
       historyEnabled: false,
       health,
+      lease,
+      leaseHeartbeatMs: 20_000,
       exit: vi.fn(),
     });
 
@@ -108,7 +156,9 @@ describe("WorkerRuntime graceful shutdown", () => {
       deliveryMode: "suspended",
       historyEnabled: true,
       additionalCoins: () => ["#530530", "#530531"],
-      health: { start: vi.fn(), stop: vi.fn() },
+      health: { start: vi.fn(), stop: vi.fn(), recordWorkerLease: vi.fn(), recordOperationFailure: vi.fn() },
+      lease: { holderId: "lease-holder", acquire: vi.fn(async () => true), renew: vi.fn(async () => true), release: vi.fn(async () => undefined) },
+      leaseHeartbeatMs: 20_000,
       exit: vi.fn(),
     });
     await runtime.start();
@@ -225,7 +275,7 @@ describe("WorkerRuntime graceful shutdown", () => {
 
   it("exits cleanly when a hanging operation reaches the deadline", async () => {
     const never = new Promise<void>(() => undefined);
-    const { runtime, exit } = harness({ drain: () => never });
+    const { runtime, exit, lease } = harness({ drain: () => never });
     await runtime.start();
 
     const stopping = runtime.requestShutdown("SIGTERM");
@@ -236,6 +286,7 @@ describe("WorkerRuntime graceful shutdown", () => {
       "worker_shutdown_deadline_exceeded",
       expect.objectContaining({ timeoutMs: 20_000 }),
     );
+    expect(lease.release).not.toHaveBeenCalled();
     expect(exit).toHaveBeenCalledWith(0);
   });
 });

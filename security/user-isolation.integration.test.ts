@@ -25,6 +25,7 @@ describeIsolation("two-user Supabase isolation", () => {
   let alertB: string;
   let radarA: string;
   const markerA = `Browser isolation marker ${suffix}`;
+  const workerLeaseHolderId = randomUUID();
 
   function authenticatedClient() {
     return createClient(url, serviceKey, {
@@ -45,6 +46,12 @@ describeIsolation("two-user Supabase isolation", () => {
     admin = createClient(url, serviceKey, {
       auth: { autoRefreshToken: false, persistSession: false },
     });
+    const acquiredLease = await admin.rpc("acquire_worker_runtime_lease", {
+      p_holder_id: workerLeaseHolderId,
+      p_ttl_seconds: 300,
+    });
+    expect(acquiredLease.error).toBeNull();
+    expect(acquiredLease.data).toBe(true);
 
     const [{ data: createdA, error: errorA }, { data: createdB, error: errorB }] = await Promise.all([
       admin.auth.admin.createUser({ email: emailA, password, email_confirm: true }),
@@ -95,6 +102,7 @@ describeIsolation("two-user Supabase isolation", () => {
     const { data: radar, error: radarError } = await clientA.rpc("create_radar_subscription", {
       p_kind: "category",
       p_target: "NBA",
+      p_market_identity_key: null,
       p_window: "5m",
       p_threshold: 5,
       p_consent: true,
@@ -104,6 +112,7 @@ describeIsolation("two-user Supabase isolation", () => {
   }, 30_000);
 
   afterAll(async () => {
+    if (admin) await admin.rpc("release_worker_runtime_lease", { p_holder_id: workerLeaseHolderId });
     if (userA?.id) await admin.auth.admin.deleteUser(userA.id);
     if (userB?.id) await admin.auth.admin.deleteUser(userB.id);
   }, 30_000);
@@ -229,7 +238,7 @@ describeIsolation("two-user Supabase isolation", () => {
     });
     expect((await anonymous.from("radar_subscriptions").select("id")).error).not.toBeNull();
     expect((await anonymous.rpc("create_radar_subscription", {
-      p_kind: "category", p_target: "NBA", p_window: "5m", p_threshold: 5, p_consent: true,
+      p_kind: "category", p_target: "NBA", p_market_identity_key: null, p_window: "5m", p_threshold: 5, p_consent: true,
     })).error).not.toBeNull();
 
     expect((await clientB.from("radar_subscriptions").select("id").eq("id", radarA)).data).toEqual([]);
@@ -262,6 +271,7 @@ describeIsolation("two-user Supabase isolation", () => {
       .toEqual({ generation: 3, paused: false });
 
     const marketId = Date.now().toString();
+    const marketIdentityKey = `hip4:${marketId}:${"a".repeat(64)}`;
     const eventId = randomUUID();
     const now = Date.now();
     const currentBucket = new Date(Math.floor(now / 300_000) * 300_000);
@@ -274,13 +284,23 @@ describeIsolation("two-user Supabase isolation", () => {
       telegram_connected_at: new Date().toISOString(),
     }).eq("id", userA.id)).error).toBeNull();
     expect((await admin.from("market_probability_observations").insert([
-      { market_id: marketId, bucket_at: baselineBucket.toISOString(), observed_at: baselineObserved.toISOString(), yes_probability: 0.4 },
-      { market_id: marketId, bucket_at: currentBucket.toISOString(), observed_at: currentObserved.toISOString(), yes_probability: 0.5 },
+      { market_id: marketId, market_identity_key: marketIdentityKey, bucket_at: baselineBucket.toISOString(),
+        observed_at: baselineObserved.toISOString(), ingested_at: baselineObserved.toISOString(),
+        continuity_started_at: baselineObserved.toISOString(), yes_probability: 0.4, quality_status: "qualified",
+        provenance: "hyperliquid-bbo-dual", yes_best_bid: 0.39, yes_best_ask: 0.41,
+        no_best_bid: 0.59, no_best_ask: 0.61, max_spread: 0.02 },
+      { market_id: marketId, market_identity_key: marketIdentityKey, bucket_at: currentBucket.toISOString(),
+        observed_at: currentObserved.toISOString(), ingested_at: currentObserved.toISOString(),
+        continuity_started_at: baselineObserved.toISOString(), yes_probability: 0.5, quality_status: "qualified",
+        provenance: "hyperliquid-bbo-dual", yes_best_bid: 0.49, yes_best_ask: 0.51,
+        no_best_bid: 0.49, no_best_ask: 0.51, max_spread: 0.02 },
     ])).error).toBeNull();
-    const claimed = await admin.rpc("claim_radar_event", {
+    const claimed = await admin.rpc("claim_radar_event_with_worker_lease", {
       p_subscription: radarA,
       p_generation: 3,
       p_market: marketId,
+      p_market_identity_key: marketIdentityKey,
+      p_holder_id: workerLeaseHolderId,
       p_current_bucket: currentBucket.toISOString(),
       p_baseline_bucket: baselineBucket.toISOString(),
       p_event: eventId,
@@ -292,7 +312,9 @@ describeIsolation("two-user Supabase isolation", () => {
     expect((await clientB.from("radar_events").select("id").eq("id", eventId)).data).toEqual([]);
 
     expect((await clientA.rpc("manage_radar_subscription", { p_id: radarA, p_operation: "pause" })).data).toBe(true);
-    expect((await admin.rpc("begin_radar_delivery", { p_event: eventId })).data).toBeNull();
+    expect((await admin.rpc("begin_radar_delivery_with_worker_lease", {
+      p_event: eventId, p_holder_id: workerLeaseHolderId,
+    })).data).toBeNull();
     expect((await clientA.from("radar_events").select("status").eq("id", eventId).single()).data)
       .toEqual({ status: "cancelled" });
 
