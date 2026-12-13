@@ -159,20 +159,21 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
     venue: string | null;
     protocol_native: boolean;
     closes_at: string | null;
-    yes_probability: number | string;
-    no_probability: number | string;
-    price_observed_at: string;
-    continuity_started_at: string;
+    price_available: boolean;
+    yes_probability: number | string | null;
+    no_probability: number | string | null;
+    price_observed_at: string | null;
+    continuity_started_at: string | null;
     provenance: Market["priceProvenance"];
     yes_best_bid: number | string | null;
     yes_best_ask: number | string | null;
     no_best_bid: number | string | null;
     no_best_ask: number | string | null;
-    max_spread: number | string;
+    max_spread: number | string | null;
   };
   const now = Date.now();
   const volumePromise = loadVolumes(now);
-  const { data, error } = await rpcWithTimeout<Row[]>(createPublicClient(), "read_history_integrity_market_snapshot", {
+  const { data, error } = await rpcWithTimeout<Row[]>(createPublicClient(), "read_worker_market_snapshot", {
     p_max_age_seconds: Math.floor(MARKET_SNAPSHOT_MAX_AGE_MS / 1_000),
   });
   if (error) throw error;
@@ -187,18 +188,16 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
   ) {
     throw new Error("Qualified market snapshot is incomplete or contains mixed batches");
   }
-  const fetchedAt = oldestTimestamp(rows.map((row) => row.price_observed_at));
-  if (!fetchedAt || classifyFreshness(fetchedAt, now, MARKET_SNAPSHOT_MAX_AGE_MS) !== "current") {
-    throw new Error("Qualified market snapshot is expired");
-  }
+  const fetchedAt = oldestTimestamp(rows.flatMap((row) => row.price_observed_at ? [row.price_observed_at] : []))
+    ?? batchObservedAt;
   const marketIds = new Set<string>();
   const outcomeCoins = new Set<string>();
   const markets: Market[] = rows.map((row) => {
-    const yesPrice = Number(row.yes_probability);
-    const noPrice = Number(row.no_probability);
-    const maxSpread = Number(row.max_spread);
-    const observedAt = Date.parse(row.price_observed_at);
-    const continuityStartedAt = Date.parse(row.continuity_started_at);
+    const yesPrice = row.yes_probability == null ? null : Number(row.yes_probability);
+    const noPrice = row.no_probability == null ? null : Number(row.no_probability);
+    const maxSpread = row.max_spread == null ? null : Number(row.max_spread);
+    const observedAt = Date.parse(row.price_observed_at ?? "");
+    const continuityStartedAt = Date.parse(row.continuity_started_at ?? "");
     const level = (value: number | string | null) => value == null ? null : Number(value);
     const quotes = new Map<string, BookQuote>([
       [row.yes_coin, {
@@ -219,21 +218,46 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
       !row.market_id || !row.market_identity_key || !row.market_name || !row.yes_coin || !row.no_coin || row.yes_coin === row.no_coin ||
       !new RegExp(`^hip4:${row.market_id}:[0-9a-f]{64}$`).test(row.market_identity_key) ||
       marketIds.has(row.market_id) || outcomeCoins.has(row.yes_coin) || outcomeCoins.has(row.no_coin) ||
-      !Number.isFinite(yesPrice) || yesPrice < 0 || yesPrice > 1 ||
-      !Number.isFinite(noPrice) || noPrice < 0 || noPrice > 1 ||
-      Math.abs(yesPrice + noPrice - 1) > 0.000001 ||
-      !Number.isFinite(maxSpread) || maxSpread < 0 || maxSpread > 0.1 ||
-      classifyFreshness(row.price_observed_at, now, MARKET_SNAPSHOT_MAX_AGE_MS) !== "current" ||
-      !Number.isFinite(continuityStartedAt) || continuityStartedAt > observedAt || continuityStartedAt > now ||
-      requalified.quality !== "qualified" ||
-      requalified.provenance !== row.provenance ||
-      Math.abs(requalified.yesProbability - yesPrice) > 0.000001 ||
-      Math.abs(requalified.noProbability - noPrice) > 0.000001 ||
-      Math.abs(requalified.maxSpread - maxSpread) > 0.000001
+      (row.price_available && (
+        yesPrice == null || !Number.isFinite(yesPrice) || yesPrice < 0 || yesPrice > 1 ||
+        noPrice == null || !Number.isFinite(noPrice) || noPrice < 0 || noPrice > 1 ||
+        Math.abs(yesPrice + noPrice - 1) > 0.000001 ||
+        maxSpread == null || !Number.isFinite(maxSpread) || maxSpread < 0 || maxSpread > 0.1 ||
+        !row.price_observed_at || classifyFreshness(row.price_observed_at, now, MARKET_SNAPSHOT_MAX_AGE_MS) !== "current" ||
+        !Number.isFinite(continuityStartedAt) || continuityStartedAt > observedAt || continuityStartedAt > now ||
+        requalified.quality !== "qualified" || requalified.provenance !== row.provenance ||
+        Math.abs(requalified.yesProbability - yesPrice) > 0.000001 ||
+        Math.abs(requalified.noProbability - noPrice) > 0.000001 ||
+        Math.abs(requalified.maxSpread - maxSpread) > 0.000001
+      )) ||
+      (!row.price_available && (yesPrice != null || noPrice != null || row.price_observed_at != null
+        || row.continuity_started_at != null || maxSpread != null))
     ) throw new Error("Qualified market snapshot contains an invalid row");
     marketIds.add(row.market_id);
     outcomeCoins.add(row.yes_coin);
     outcomeCoins.add(row.no_coin);
+    if (!row.price_available) return {
+      id: row.market_id,
+      identityKey: row.market_identity_key,
+      name: row.market_name,
+      category: row.category ?? undefined,
+      venue: row.venue ?? undefined,
+      protocolNative: row.protocol_native,
+      yesCoin: row.yes_coin,
+      noCoin: row.no_coin,
+      yesPrice: null,
+      noPrice: null,
+      priceQuality: "unverified",
+      priceProvenance: "legacy-unverified",
+      priceObservedAt: null,
+      priceContinuityStartedAt: null,
+      yesBestBid: null,
+      yesBestAsk: null,
+      noBestBid: null,
+      noBestAsk: null,
+      maxSpread: null,
+      closesAt: row.closes_at,
+    } satisfies Market;
     return {
       id: row.market_id,
       identityKey: row.market_identity_key,
@@ -243,17 +267,17 @@ async function loadLiveMarketSnapshot(): Promise<LiveMarketSnapshot> {
       protocolNative: row.protocol_native,
       yesCoin: row.yes_coin,
       noCoin: row.no_coin,
-      yesPrice,
-      noPrice,
+      yesPrice: yesPrice!,
+      noPrice: noPrice!,
       priceQuality: "qualified",
       priceProvenance: row.provenance,
-      priceObservedAt: row.price_observed_at,
-      priceContinuityStartedAt: row.continuity_started_at,
+      priceObservedAt: row.price_observed_at!,
+      priceContinuityStartedAt: row.continuity_started_at!,
       yesBestBid: row.yes_best_bid == null ? null : Number(row.yes_best_bid),
       yesBestAsk: row.yes_best_ask == null ? null : Number(row.yes_best_ask),
       noBestBid: row.no_best_bid == null ? null : Number(row.no_best_bid),
       noBestAsk: row.no_best_ask == null ? null : Number(row.no_best_ask),
-      maxSpread,
+      maxSpread: maxSpread!,
       closesAt: row.closes_at,
     } satisfies Market;
   });

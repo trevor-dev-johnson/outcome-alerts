@@ -9,6 +9,9 @@ function makeAlert(overrides: Partial<Alert> = {}): Alert {
     id: "alert-1",
     user_id: "user-1",
     market_id: "42",
+    market_identity_key: `hip4:42:${"a".repeat(64)}`,
+    yes_coin: "#420",
+    no_coin: "#421",
     market_name: "Will Boston beat New York?",
     outcome: "YES",
     operator: "above",
@@ -81,5 +84,21 @@ describe("AlertList", () => {
     const alert = makeAlert();
     const probability = getAlertDisplayProbability(alert, { category: "Crypto", venue: "Outcome (out)", currentProbability: 0.9, source: "preview" });
     expect(probability).toEqual({ label: "Last observed", value: 0.64 });
+  });
+
+  it("presents legacy alerts as unmonitored and does not offer unsafe reactivation", () => {
+    const legacy = makeAlert({ market_identity_key: null, yes_coin: null, no_coin: null, status: "disabled" });
+    const html = renderToStaticMarkup(createElement(AlertList, {
+      alerts: [legacy],
+      marketContext: { "alert-1": { category: "Sports", venue: "Replacement", currentProbability: 0.9, source: "live" } },
+    }));
+    expect(html).toContain(">legacy</span>");
+    expect(html).toContain("Legacy alert is not monitored. Delete and recreate it from the current market.");
+    expect(html).not.toContain("Enable alert");
+    expect(html).not.toContain(">Enable</button>");
+    expect(html).not.toContain("Replacement");
+    expect(html).not.toContain("90.0%");
+    expect(html).toContain("64.0%");
+    expect(html).toContain("Delete");
   });
 });

@@ -41,7 +41,7 @@ vi.mock("ws", () => {
   return { default: FakeWebSocket };
 });
 
-import { HYPERLIQUID_HEARTBEAT_INTERVAL_MS, HyperliquidStream } from "./hyperliquid";
+import { HYPERLIQUID_HEARTBEAT_INTERVAL_MS, HYPERLIQUID_MAX_SUBSCRIPTIONS, HyperliquidStream } from "./hyperliquid";
 
 describe("Hyperliquid alert price stream", () => {
   beforeEach(() => {
@@ -181,6 +181,51 @@ describe("Hyperliquid alert price stream", () => {
     release();
     await vi.waitFor(() => expect(onQuote).toHaveBeenCalledTimes(2));
     expect(onQuote.mock.calls[1][0].observedAt).toBe(3);
+    stream.stop();
+  });
+
+  it("enforces the aggregate worker subscription ceiling and reports 900-market coverage truthfully", () => {
+    const coverage = vi.fn();
+    const stream = new HyperliquidStream("wss://example.test/ws", vi.fn(), vi.fn(), coverage);
+    const coins = Array.from({ length: 900 }, (_, market) => [`#${market}0`, `#${market}1`]).flat();
+    stream.setCoins(coins);
+    expect(stream.coverage()).toEqual(expect.objectContaining({
+      requested: 1_800,
+      selected: HYPERLIQUID_MAX_SUBSCRIPTIONS,
+      acknowledged: 0,
+      rejected: 800,
+      pending: 0,
+      disconnected: 1_000,
+    }));
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    expect(socket.sent).toHaveLength(1_000);
+    expect(stream.coverage()).toEqual(expect.objectContaining({ pending: 1_000, disconnected: 0 }));
+    for (const coin of coins.slice(0, 1_000)) socket.emit("message", JSON.stringify({
+      channel: "subscriptionResponse",
+      data: { status: "ok", subscription: { type: "bbo", coin } },
+    }));
+    expect(stream.coverage()).toEqual(expect.objectContaining({ acknowledged: 1_000, pending: 0, rejected: 800 }));
+    socket.emit("close", 1006);
+    expect(stream.coverage()).toEqual(expect.objectContaining({ acknowledged: 0, disconnected: 1_000 }));
+    expect(coverage).toHaveBeenCalled();
+    stream.stop();
+  });
+
+  it("tracks explicit subscription rejection independently from pending acknowledgements", () => {
+    const stream = new HyperliquidStream("wss://example.test/ws", vi.fn());
+    stream.setCoins(["#1010", "#1011"]);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    socket.emit("message", JSON.stringify({
+      channel: "subscriptionResponse",
+      data: { status: "error", subscription: { type: "bbo", coin: "#1011" } },
+    }));
+    expect(stream.coverage()).toEqual(expect.objectContaining({
+      requested: 2, selected: 2, acknowledged: 0, rejected: 1, pending: 1, disconnected: 0,
+    }));
     stream.stop();
   });
 });

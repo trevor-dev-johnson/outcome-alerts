@@ -66,11 +66,11 @@ describe("market history recorder", () => {
     const store = new MemoryStore();
     const recorder = new MarketHistoryRecorder(store, async () => [
       activeMarket(),
-      activeMarket({ id: "closed", closesAt: new Date(NOW).toISOString() }),
-      activeMarket({ id: "missing", yesPrice: null }),
+      activeMarket({ id: "closed", identityKey: `hip4:closed:${"c".repeat(64)}`, yesCoin: "#closed0", noCoin: "#closed1", closesAt: new Date(NOW).toISOString() }),
+      activeMarket({ id: "missing", identityKey: `hip4:missing:${"d".repeat(64)}`, yesCoin: "#missing0", noCoin: "#missing1", yesPrice: null }),
     ], { now: () => NOW, retry: noRetry });
 
-    await expect(recorder.record()).resolves.toEqual({ inserted: 1, cleaned: true });
+    await expect(recorder.record()).resolves.toEqual({ inserted: 1, cleaned: true, publishedAt: "2026-09-30T12:02:00.000Z" });
     expect([...store.rows.values()]).toEqual([{
       market_id: "101",
       market_identity_key: `hip4:101:${"a".repeat(64)}`,
@@ -110,6 +110,27 @@ describe("market history recorder", () => {
         no_best_bid: 0.37,
         no_best_ask: 0.39,
         max_spread: 0.02,
+      }, {
+        market_id: "missing",
+        market_identity_key: `hip4:missing:${"d".repeat(64)}`,
+        market_name: "Active market",
+        yes_coin: "#missing0",
+        no_coin: "#missing1",
+        category: null,
+        venue: null,
+        protocol_native: false,
+        closes_at: "2026-10-01T00:00:00.000Z",
+        yes_probability: null,
+        no_probability: null,
+        price_observed_at: null,
+        continuity_started_at: null,
+        quality_status: "unavailable",
+        provenance: "legacy-unverified",
+        yes_best_bid: null,
+        yes_best_ask: null,
+        no_best_bid: null,
+        no_best_ask: null,
+        max_spread: null,
       }],
     }]);
   });
@@ -177,13 +198,17 @@ describe("market history recorder", () => {
       { priceObservedAt: new Date(NOW - 15_001).toISOString() },
       { priceObservedAt: new Date(NOW + 1).toISOString() },
       { priceContinuityStartedAt: new Date(NOW + 1).toISOString() },
-      { identityKey: `hip4:999:${"a".repeat(64)}` },
     ]) {
       const store = new MemoryStore();
       const recorder = new MarketHistoryRecorder(store, async () => [activeMarket(overrides)], { now: () => NOW, retry: noRetry });
-      await expect(recorder.record()).resolves.toEqual({ inserted: 0, cleaned: false });
-      expect(store.snapshots).toEqual([]);
+      await expect(recorder.record()).resolves.toEqual({ inserted: 0, cleaned: true, publishedAt: "2026-09-30T12:02:00.000Z" });
+      expect(store.snapshots[0].rows).toEqual([expect.objectContaining({ quality_status: "unavailable", yes_probability: null })]);
     }
+
+    const malformed = new MarketHistoryRecorder(new MemoryStore(), async () => [
+      activeMarket({ identityKey: `hip4:999:${"a".repeat(64)}` }),
+    ], { now: () => NOW, retry: noRetry });
+    await expect(malformed.record()).rejects.toThrow("history_identity_invalid");
 
     const store = new MemoryStore();
     const recorder = new MarketHistoryRecorder(store, async () => [activeMarket(), activeMarket()], { now: () => NOW, retry: noRetry });
@@ -191,11 +216,9 @@ describe("market history recorder", () => {
     expect(store.rows.size).toBe(0);
   });
 
-  it("configures Supabase inserts as duplicate-safe upserts", async () => {
-    const upsert = vi.fn(async () => ({ error: null }));
+  it("routes all Supabase mutations through holder-fenced RPCs", async () => {
     const rpc = vi.fn(async () => ({ error: null }));
-    const from = vi.fn(() => ({ upsert }));
-    const store = createSupabaseMarketHistoryStore({ from, rpc } as never);
+    const store = createSupabaseMarketHistoryStore({ rpc } as never, "holder-a");
     const rows: MarketHistoryRow[] = [{
       market_id: "101",
       market_identity_key: `hip4:101:${"a".repeat(64)}`,
@@ -214,10 +237,9 @@ describe("market history recorder", () => {
     }];
 
     await store.insertBucket(rows);
-    expect(from).toHaveBeenCalledWith("market_probability_observations");
-    expect(upsert).toHaveBeenCalledWith(rows, {
-      onConflict: "market_identity_key,bucket_at",
-      ignoreDuplicates: true,
+    expect(rpc).toHaveBeenCalledWith("insert_history_with_worker_lease", {
+      p_holder_id: "holder-a",
+      p_rows: rows,
     });
 
     const snapshotRows: CurrentMarketSnapshotRow[] = [{
@@ -243,24 +265,16 @@ describe("market history recorder", () => {
       max_spread: 0.02,
     }];
     await store.publishCurrentSnapshot("2026-09-30T12:02:00.000Z", snapshotRows);
-    expect(rpc).toHaveBeenCalledWith("publish_history_integrity_market_snapshot", {
+    expect(rpc).toHaveBeenCalledWith("publish_worker_market_snapshot_with_worker_lease", {
+      p_holder_id: "holder-a",
       p_observed_at: "2026-09-30T12:02:00.000Z",
       p_markets: snapshotRows,
     });
-  });
-
-  it("prunes retained qualified history without deleting preserved legacy rows", async () => {
-    const lt = vi.fn(async () => ({ error: null }));
-    const eq = vi.fn(() => ({ lt }));
-    const remove = vi.fn(() => ({ eq }));
-    const store = createSupabaseMarketHistoryStore({
-      from: vi.fn(() => ({ delete: remove })),
-    } as never);
 
     await store.deleteBefore("2026-09-28T12:00:00.000Z");
-
-    expect(remove).toHaveBeenCalledTimes(1);
-    expect(eq).toHaveBeenCalledWith("quality_status", "qualified");
-    expect(lt).toHaveBeenCalledWith("observed_at", "2026-09-28T12:00:00.000Z");
+    expect(rpc).toHaveBeenCalledWith("prune_history_with_worker_lease", {
+      p_holder_id: "holder-a",
+      p_cutoff: "2026-09-28T12:00:00.000Z",
+    });
   });
 });

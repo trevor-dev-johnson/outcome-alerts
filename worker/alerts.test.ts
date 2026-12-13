@@ -76,6 +76,24 @@ class FakeSupabase {
   from(table: string) { return new FakeQuery(this, table); }
 
   async rpc(name: string, params: Record<string, unknown>): Promise<QueryResult<unknown>> {
+    if (name === "checkpoint_alert_baseline_with_worker_lease") {
+      if (params.p_holder_id !== "11111111-1111-4111-8111-111111111111") {
+        return { data: false, error: null };
+      }
+      this.baselineUpdateCalls += 1;
+      this.beforeAlertUpdate?.();
+      this.beforeAlertUpdate = null;
+      const target = this.alerts.find((candidate) =>
+        candidate.id === String(params.p_alert_id)
+        && candidate.market_identity_key === String(params.p_market_identity_key)
+        && candidate.status === "active"
+        && candidate.arm_generation === Number(params.p_arm_generation),
+      );
+      if (!target) return { data: false, error: null };
+      target.last_observed_price = Number(params.p_current_price);
+      return { data: true, error: null };
+    }
+
     if (name === "claim_alert_delivery_with_worker_lease") {
       this.claimCalls += 1;
       if (params.p_holder_id !== "11111111-1111-4111-8111-111111111111") {

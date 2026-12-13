@@ -229,15 +229,16 @@ export class AlertEvaluator {
     }
 
     try {
-      await this.request("alert_baseline_update", () =>
-        this.supabase
-          .from("alerts")
-          .update({ last_observed_price:currentPrice })
-          .eq("id",alert.id)
-          .eq("status","active")
-          .eq("arm_generation", alert.arm_generation)
-          .eq("market_identity_key", alert.market_identity_key),
+      const updated = await this.request("alert_baseline_update", () =>
+        this.supabase.rpc("checkpoint_alert_baseline_with_worker_lease", {
+          p_alert_id: alert.id,
+          p_arm_generation: alert.arm_generation,
+          p_market_identity_key: alert.market_identity_key,
+          p_current_price: currentPrice,
+          p_holder_id: this.workerLeaseHolderId,
+        }),
       );
+      if (!updated) throw new Error("The alert baseline could not be fenced.");
       this.persistedBaselines.set(alert.id, currentPrice);
       this.lastCheckpoint.set(alert.id, now);
       this.nextBaselineAttempt.delete(alert.id);

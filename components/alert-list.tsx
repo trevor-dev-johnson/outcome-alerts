@@ -62,11 +62,13 @@ function AlertActionButton({ children, danger = false, ariaLabel }: { children: 
 }
 
 function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketContext }) {
-  const probability = getAlertDisplayProbability(alert, context);
-  const targetPosition = getAlertTargetPosition(alert, context);
-  const StatusIcon = alert.status === "active" ? Bell : alert.status === "triggered" ? CheckCircle2 : BellOff;
+  const legacy = !alert.market_identity_key || !alert.yes_coin || !alert.no_coin;
+  const effectiveContext = legacy ? undefined : context;
+  const probability = getAlertDisplayProbability(alert, effectiveContext);
+  const targetPosition = getAlertTargetPosition(alert, effectiveContext);
+  const StatusIcon = legacy ? BellOff : alert.status === "active" ? Bell : alert.status === "triggered" ? CheckCircle2 : BellOff;
   const DirectionIcon = alert.operator === "above" ? ArrowUpRight : ArrowDownRight;
-  const metadata = [context?.category, context?.venue].filter(Boolean).join(" · ");
+  const metadata = [effectiveContext?.category, effectiveContext?.venue].filter(Boolean).join(" · ");
 
   return <article className={`alert-card alert-card-${alert.status}`}>
     <header className="alert-card-head">
@@ -74,7 +76,7 @@ function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketCont
         <h2><Link href={`/markets/${alert.market_id}`}>{alert.market_name}</Link></h2>
         {metadata && <div className="alert-card-meta">{metadata}</div>}
       </div>
-      <span className={`alert-status alert-status-${alert.status}`}><StatusIcon size={13} aria-hidden="true" />{alert.status}</span>
+      <span className={`alert-status alert-status-${legacy ? "disabled" : alert.status}`}><StatusIcon size={13} aria-hidden="true" />{legacy ? "legacy" : alert.status}</span>
     </header>
 
     <div className="alert-condition" aria-label={`${alert.outcome} probability crosses ${alert.operator} ${formatProbability(alert.threshold)}`}>
@@ -88,22 +90,23 @@ function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketCont
       <div><span>Target</span><strong>{formatProbability(alert.threshold)}</strong></div>
     </div>
 
-    {alert.status === "active" && <div className="alert-state-note">
+    {legacy && <div className="alert-state-note">Legacy alert is not monitored. Delete and recreate it from the current market.</div>}
+    {!legacy && alert.status === "active" && <div className="alert-state-note">
       {targetPosition == null
         ? "Probability unavailable. This alert remains active."
         : targetPosition.direction === "at"
           ? "At target · Monitoring for crossing."
           : `${(targetPosition.distance * 100).toFixed(1)} pp ${targetPosition.direction} target · Monitoring for crossing.`}
     </div>}
-    {alert.status === "triggered" && <div className="alert-state-note alert-state-note-triggered"><CheckCircle2 size={15} aria-hidden="true" />Triggered {formatRelativeTime(alert.triggered_at)}</div>}
-    {alert.status === "disabled" && <div className="alert-state-note">Not monitoring this market.</div>}
+    {!legacy && alert.status === "triggered" && <div className="alert-state-note alert-state-note-triggered"><CheckCircle2 size={15} aria-hidden="true" />Triggered {formatRelativeTime(alert.triggered_at)}</div>}
+    {!legacy && alert.status === "disabled" && <div className="alert-state-note">Not monitoring this market.</div>}
 
     <footer className="alert-card-footer">
       <span><Clock size={13} aria-hidden="true" />Created {formatRelativeTime(alert.created_at)}</span>
       <div className="alert-card-actions" aria-label={`Manage alert for ${alert.market_name}`}>
-        {alert.status === "active" && <form action={disableAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton ariaLabel={`Disable alert for ${alert.market_name}`}><BellOff size={14} aria-hidden="true" />Disable</AlertActionButton></form>}
-        {alert.status === "disabled" && <form action={enableAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton><Bell size={14} aria-hidden="true" />Enable alert</AlertActionButton></form>}
-        {alert.status === "triggered" && <form action={rearmAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton><RotateCcw size={14} aria-hidden="true" />Re-arm</AlertActionButton></form>}
+        {!legacy && alert.status === "active" && <form action={disableAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton ariaLabel={`Disable alert for ${alert.market_name}`}><BellOff size={14} aria-hidden="true" />Disable</AlertActionButton></form>}
+        {!legacy && alert.status === "disabled" && <form action={enableAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton><Bell size={14} aria-hidden="true" />Enable alert</AlertActionButton></form>}
+        {!legacy && alert.status === "triggered" && <form action={rearmAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton><RotateCcw size={14} aria-hidden="true" />Re-arm</AlertActionButton></form>}
         <form action={deleteAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton danger><Trash2 size={14} aria-hidden="true" />Delete</AlertActionButton></form>
       </div>
     </footer>

@@ -240,8 +240,16 @@ function marketSearchTerms(item: OutcomeMetaItem, question: OutcomeQuestion | un
 }
 
 function identityKey(id: string, item: OutcomeMetaItem, question: OutcomeQuestion | undefined, sides: string[]) {
+  const semanticKeys = new Set([
+    "class", "company", "competition", "dateTime", "decisionDeadline", "decisionLabel",
+    "expiry", "institution", "league", "line", "marketCapThresholdB", "measure", "participant",
+    "participantA", "participantB", "perp", "resolutionDeadline", "scheduledStart", "season",
+    "sport", "spread", "target", "targetPrice", "threshold", "time", "underlying",
+  ]);
   const semanticDescriptor = (value?: string) => Object.fromEntries(
-    Object.entries(parseDescriptor(value)).sort(([left], [right]) => left.localeCompare(right)),
+    Object.entries(parseDescriptor(value))
+      .filter(([key]) => semanticKeys.has(key))
+      .sort(([left], [right]) => left.localeCompare(right)),
   );
   const canonical = JSON.stringify({
     outcome: id,

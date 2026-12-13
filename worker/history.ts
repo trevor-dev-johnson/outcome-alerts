@@ -37,17 +37,17 @@ export type CurrentMarketSnapshotRow = {
   venue: string | null;
   protocol_native: boolean;
   closes_at: string | null;
-  yes_probability: number;
-  no_probability: number;
-  price_observed_at: string;
-  continuity_started_at: string;
-  quality_status: "qualified";
-  provenance: Exclude<Market["priceProvenance"], "legacy-unverified" | undefined>;
+  yes_probability: number | null;
+  no_probability: number | null;
+  price_observed_at: string | null;
+  continuity_started_at: string | null;
+  quality_status: "qualified" | "unavailable";
+  provenance: Market["priceProvenance"];
   yes_best_bid: number | null;
   yes_best_ask: number | null;
   no_best_bid: number | null;
   no_best_ask: number | null;
-  max_spread: number;
+  max_spread: number | null;
 };
 
 export interface MarketHistoryStore {
@@ -56,30 +56,31 @@ export interface MarketHistoryStore {
   deleteBefore(cutoff: string): Promise<void>;
 }
 
-export function createSupabaseMarketHistoryStore(supabase: SupabaseClient): MarketHistoryStore {
+export function createSupabaseMarketHistoryStore(
+  supabase: SupabaseClient,
+  workerLeaseHolderId: string,
+): MarketHistoryStore {
   return {
     async insertBucket(rows) {
-      const { error } = await supabase
-        .from("market_probability_observations")
-        .upsert(rows, {
-          onConflict: "market_identity_key,bucket_at",
-          ignoreDuplicates: true,
-        });
+      const { error } = await supabase.rpc("insert_history_with_worker_lease", {
+        p_holder_id: workerLeaseHolderId,
+        p_rows: rows,
+      });
       if (error) throw error;
     },
     async publishCurrentSnapshot(observedAt, rows) {
-      const { error } = await supabase.rpc("publish_history_integrity_market_snapshot", {
+      const { error } = await supabase.rpc("publish_worker_market_snapshot_with_worker_lease", {
+        p_holder_id: workerLeaseHolderId,
         p_observed_at: observedAt,
         p_markets: rows,
       });
       if (error) throw error;
     },
     async deleteBefore(cutoff) {
-      const { error } = await supabase
-        .from("market_probability_observations")
-        .delete()
-        .eq("quality_status", "qualified")
-        .lt("observed_at", cutoff);
+      const { error } = await supabase.rpc("prune_history_with_worker_lease", {
+        p_holder_id: workerLeaseHolderId,
+        p_cutoff: cutoff,
+      });
       if (error) throw error;
     },
   };
@@ -93,7 +94,7 @@ type MarketHistoryRecorderOptions = {
 };
 
 export class MarketHistoryRecorder {
-  private inFlight: Promise<{ inserted: number; cleaned: boolean }> | null = null;
+  private inFlight: Promise<{ inserted: number; cleaned: boolean; publishedAt: string | null }> | null = null;
   private lastCleanupAt = 0;
   private readonly now: () => number;
   private readonly retry: RetryOptions;
@@ -131,19 +132,59 @@ export class MarketHistoryRecorder {
     const coins = new Set<string>();
 
     for (const market of markets) {
+      const identityIsCanonical = Boolean(market.identityKey)
+        && new RegExp(`^hip4:${market.id}:[0-9a-f]{64}$`).test(market.identityKey!);
+      const closesAt = market.closesAt ? Date.parse(market.closesAt) : Number.NaN;
+      if (
+        !identityIsCanonical || !market.id || !market.identityKey || !market.yesCoin || !market.noCoin
+        || market.yesCoin === market.noCoin || (market.closesAt != null && !Number.isFinite(closesAt))
+      ) throw new Error("history_identity_invalid");
+      if (Number.isFinite(closesAt) && closesAt <= ingestedAtMs) continue;
+      if (marketIds.has(market.id) || identities.has(market.identityKey)
+        || coins.has(market.yesCoin) || coins.has(market.noCoin)) {
+        throw new Error("history_identity_collision");
+      }
+      marketIds.add(market.id);
+      identities.add(market.identityKey);
+      coins.add(market.yesCoin);
+      coins.add(market.noCoin);
+
+      const unavailable: CurrentMarketSnapshotRow = {
+        market_id: market.id,
+        market_identity_key: market.identityKey,
+        market_name: market.name,
+        yes_coin: market.yesCoin,
+        no_coin: market.noCoin,
+        category: market.category ?? null,
+        venue: market.venue ?? null,
+        protocol_native: market.protocolNative ?? false,
+        closes_at: Number.isFinite(closesAt) ? new Date(closesAt).toISOString() : null,
+        yes_probability: null,
+        no_probability: null,
+        price_observed_at: null,
+        continuity_started_at: null,
+        quality_status: "unavailable",
+        provenance: "legacy-unverified",
+        yes_best_bid: null,
+        yes_best_ask: null,
+        no_best_bid: null,
+        no_best_ask: null,
+        max_spread: null,
+      };
       if (
         market.priceQuality !== "qualified" ||
         !market.priceProvenance || market.priceProvenance === "legacy-unverified" ||
-        !market.identityKey || !market.priceObservedAt || !market.priceContinuityStartedAt || market.maxSpread == null ||
+        !market.priceObservedAt || !market.priceContinuityStartedAt || market.maxSpread == null ||
         market.yesPrice == null || market.noPrice == null
-      ) continue;
+      ) {
+        snapshotRows.push(unavailable);
+        continue;
+      }
       const probability = Number(market.yesPrice);
       const noProbability = Number(market.noPrice);
       const priceObservedAtMs = Date.parse(market.priceObservedAt);
       const continuityStartedAtMs = Date.parse(market.priceContinuityStartedAt);
-      const identityIsCanonical = new RegExp(`^hip4:${market.id}:[0-9a-f]{64}$`).test(market.identityKey);
       if (
-        !identityIsCanonical || !market.id || !market.yesCoin || !market.noCoin || market.yesCoin === market.noCoin ||
         !Number.isFinite(probability) || probability < 0 || probability > 1 ||
         !Number.isFinite(noProbability) || noProbability < 0 || noProbability > 1 ||
         Math.abs(probability + noProbability - 1) > 0.000001 ||
@@ -151,10 +192,9 @@ export class MarketHistoryRecorder {
         ingestedAtMs - priceObservedAtMs > QUALIFIED_BOOK_MAX_AGE_MS ||
         !Number.isFinite(continuityStartedAtMs) || continuityStartedAtMs > priceObservedAtMs ||
         !Number.isFinite(market.maxSpread)
-      ) continue;
-      if (marketIds.has(market.id) || identities.has(market.identityKey)
-        || coins.has(market.yesCoin) || coins.has(market.noCoin)) {
-        throw new Error("history_identity_collision");
+      ) {
+        snapshotRows.push(unavailable);
+        continue;
       }
       const quotes = new Map<string, BookQuote>([
         [market.yesCoin, { coin: market.yesCoin, observedAt: priceObservedAtMs,
@@ -166,13 +206,10 @@ export class MarketHistoryRecorder {
       if (requalified.quality !== "qualified" || requalified.provenance !== market.priceProvenance
         || Math.abs(requalified.yesProbability - probability) > 0.000001
         || Math.abs(requalified.noProbability - noProbability) > 0.000001
-        || Math.abs(requalified.maxSpread - market.maxSpread) > 0.000001) continue;
-      const closesAt = market.closesAt ? Date.parse(market.closesAt) : Number.NaN;
-      if (Number.isFinite(closesAt) && closesAt <= ingestedAtMs) continue;
-      marketIds.add(market.id);
-      identities.add(market.identityKey);
-      coins.add(market.yesCoin);
-      coins.add(market.noCoin);
+        || Math.abs(requalified.maxSpread - market.maxSpread) > 0.000001) {
+        snapshotRows.push(unavailable);
+        continue;
+      }
       rows.push({
         market_id: market.id,
         market_identity_key: market.identityKey,
@@ -213,9 +250,9 @@ export class MarketHistoryRecorder {
       });
     }
 
-    if (rows.length === 0) return { inserted: 0, cleaned: false };
+    if (snapshotRows.length === 0) return { inserted: 0, cleaned: false, publishedAt: null };
 
-    await withRetry(() => this.store.insertBucket(rows), this.retry);
+    if (rows.length > 0) await withRetry(() => this.store.insertBucket(rows), this.retry);
     await withRetry(
       () => this.store.publishCurrentSnapshot(ingestedAt, snapshotRows),
       this.retry,
@@ -229,6 +266,6 @@ export class MarketHistoryRecorder {
       cleaned = true;
     }
 
-    return { inserted: rows.length, cleaned };
+    return { inserted: rows.length, cleaned, publishedAt: ingestedAt };
   }
 }

@@ -16,7 +16,11 @@ async function updateAlert(formData: FormData, status: AlertStatus, reset = fals
     // The database trigger turns any changed value into the next monotonic generation.
     update.arm_generation = 0;
   }
-  await supabase.from("alerts").update(update).eq("id", id).eq("user_id", viewer.id);
+  let query = supabase.from("alerts").update(update).eq("id", id).eq("user_id", viewer.id);
+  if (status === "active") {
+    query = query.not("market_identity_key", "is", null).not("yes_coin", "is", null).not("no_coin", "is", null);
+  }
+  await query;
   revalidatePath("/alerts");
 }
 export async function disableAlert(formData: FormData) { await updateAlert(formData, "disabled"); }

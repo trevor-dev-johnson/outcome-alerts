@@ -278,12 +278,20 @@ describeIsolation("two-user Supabase isolation", () => {
     const currentObserved = new Date(now);
     const baselineBucket = new Date(currentBucket.getTime() - 300_000);
     const baselineObserved = new Date(currentObserved.getTime() - 300_000);
-    expect((await admin.from("profiles").update({
-      telegram_user_id: 1001,
-      telegram_chat_id: 1001,
-      telegram_connected_at: new Date().toISOString(),
-    }).eq("id", userA.id)).error).toBeNull();
-    expect((await admin.from("market_probability_observations").insert([
+    const tokenHash = `isolation-${randomUUID()}`;
+    expect((await clientA.from("telegram_connection_tokens").insert({
+      user_id: userA.id,
+      token_hash: tokenHash,
+      expires_at: new Date(Date.now() + 300_000).toISOString(),
+    })).error).toBeNull();
+    expect((await admin.rpc("consume_telegram_connection_token_with_worker_lease", {
+      p_token_hash: tokenHash,
+      p_telegram_user_id: 1001,
+      p_telegram_chat_id: 1001,
+      p_telegram_username: "isolation",
+      p_holder_id: workerLeaseHolderId,
+    })).data).toBe(true);
+    const historyRows = [
       { market_id: marketId, market_identity_key: marketIdentityKey, bucket_at: baselineBucket.toISOString(),
         observed_at: baselineObserved.toISOString(), ingested_at: baselineObserved.toISOString(),
         continuity_started_at: baselineObserved.toISOString(), yes_probability: 0.4, quality_status: "qualified",
@@ -294,7 +302,14 @@ describeIsolation("two-user Supabase isolation", () => {
         continuity_started_at: baselineObserved.toISOString(), yes_probability: 0.5, quality_status: "qualified",
         provenance: "hyperliquid-bbo-dual", yes_best_bid: 0.49, yes_best_ask: 0.51,
         no_best_bid: 0.49, no_best_ask: 0.51, max_spread: 0.02 },
-    ])).error).toBeNull();
+    ];
+    expect((await admin.from("market_probability_observations").insert(historyRows)).error).not.toBeNull();
+    const historyInsert = await admin.rpc("insert_history_with_worker_lease", {
+      p_holder_id: workerLeaseHolderId,
+      p_rows: historyRows,
+    });
+    expect(historyInsert.error).toBeNull();
+    expect(historyInsert.data).toBe(2);
     const claimed = await admin.rpc("claim_radar_event_with_worker_lease", {
       p_subscription: radarA,
       p_generation: 3,

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Market } from "@/lib/types";
+import { didCrossThreshold } from "@/lib/alerts/evaluate";
 import { MARKET_CATALOG_REFRESH_MS, QualifiedMarketPipeline } from "./price-pipeline";
 
 const NOW = Date.parse("2026-12-06T14:26:00.000Z");
@@ -13,10 +14,16 @@ const catalog: Market[] = [{
   noPrice: null,
 }];
 
+async function refreshAndMonitor(pipeline: QualifiedMarketPipeline) {
+  const coins = await pipeline.refreshCatalog();
+  pipeline.setMonitoredCoins(coins);
+  return coins;
+}
+
 describe("qualified market pipeline", () => {
   it("maps a qualified market update to both outcome probabilities", async () => {
     const pipeline = new QualifiedMarketPipeline(async () => catalog, () => NOW);
-    await expect(pipeline.refreshCatalog()).resolves.toEqual(new Set(["#530530", "#530531"]));
+    await expect(refreshAndMonitor(pipeline)).resolves.toEqual(new Set(["#530530", "#530531"]));
 
     const update = pipeline.updateQuote({
       coin: "#530530",
@@ -46,7 +53,7 @@ describe("qualified market pipeline", () => {
   it("marks a recovered observation discontinuous so it can only seed a baseline", async () => {
     let now = NOW;
     const pipeline = new QualifiedMarketPipeline(async () => catalog, () => now);
-    await pipeline.refreshCatalog();
+    await refreshAndMonitor(pipeline);
     expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.20, bestAsk: 0.22 })?.continuous).toBe(false);
     now += 1_000;
     expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.21, bestAsk: 0.23 })?.continuous).toBe(true);
@@ -56,12 +63,12 @@ describe("qualified market pipeline", () => {
 
   it("starts a new continuity segment after a worker restart", async () => {
     const first = new QualifiedMarketPipeline(async () => catalog, () => NOW);
-    await first.refreshCatalog();
+    await refreshAndMonitor(first);
     first.updateQuote({ coin: "#530530", observedAt: NOW, bestBid: 0.20, bestAsk: 0.22 });
 
     const restartedAt = NOW + 1_000;
     const restarted = new QualifiedMarketPipeline(async () => catalog, () => restartedAt);
-    await restarted.refreshCatalog();
+    await refreshAndMonitor(restarted);
     const update = restarted.updateQuote({ coin: "#530530", observedAt: restartedAt, bestBid: 0.21, bestAsk: 0.23 });
 
     expect(update?.continuous).toBe(false);
@@ -71,7 +78,7 @@ describe("qualified market pipeline", () => {
 
   it("does not emit a wide-book or stale update", async () => {
     const pipeline = new QualifiedMarketPipeline(async () => catalog, () => NOW);
-    await pipeline.refreshCatalog();
+    await refreshAndMonitor(pipeline);
     expect(pipeline.updateQuote({ coin: "#530530", observedAt: NOW, bestBid: 0.0077, bestAsk: 0.99 })).toBeNull();
     expect(pipeline.updateQuote({ coin: "#530530", observedAt: NOW - 20_000, bestBid: 0.007, bestAsk: 0.009 })).toBeNull();
     expect(pipeline.qualifiedMarkets()).toEqual([]);
@@ -81,11 +88,11 @@ describe("qualified market pipeline", () => {
     let current = catalog;
     let now = NOW;
     const pipeline = new QualifiedMarketPipeline(async () => current, () => now);
-    await pipeline.refreshCatalog();
+    await refreshAndMonitor(pipeline);
     pipeline.updateQuote({ coin: "#530530", observedAt: NOW, bestBid: 0.007, bestAsk: 0.009 });
     current = [];
     now += MARKET_CATALOG_REFRESH_MS + 1;
-    await pipeline.refreshCatalog();
+    await refreshAndMonitor(pipeline);
     expect(pipeline.coins()).toEqual(new Set());
     expect(pipeline.qualifiedMarkets()).toEqual([]);
   });
@@ -94,14 +101,14 @@ describe("qualified market pipeline", () => {
     let current = catalog;
     let now = NOW;
     const pipeline = new QualifiedMarketPipeline(async () => current, () => now);
-    await pipeline.refreshCatalog();
+    await refreshAndMonitor(pipeline);
     expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.20, bestAsk: 0.22 })?.continuous).toBe(false);
     now += 1_000;
     expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.21, bestAsk: 0.23 })?.continuous).toBe(true);
 
     current = [{ ...catalog[0], identityKey: `hip4:53053:${"b".repeat(64)}` }];
     now += MARKET_CATALOG_REFRESH_MS + 1;
-    await pipeline.refreshCatalog();
+    await refreshAndMonitor(pipeline);
 
     expect(pipeline.qualifiedMarkets()).toEqual([]);
     const replacement = pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.70, bestAsk: 0.72 });
@@ -113,7 +120,7 @@ describe("qualified market pipeline", () => {
     let current = catalog;
     let now = NOW;
     const pipeline = new QualifiedMarketPipeline(async () => current, () => now);
-    await pipeline.refreshCatalog();
+    await refreshAndMonitor(pipeline);
     pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.20, bestAsk: 0.22 });
     current = [catalog[0], { ...catalog[0], identityKey: `hip4:53053:${"b".repeat(64)}` }];
     now += MARKET_CATALOG_REFRESH_MS + 1;
@@ -144,5 +151,85 @@ describe("qualified market pipeline", () => {
     fail = false;
     await expect(pipeline.refreshCatalog()).resolves.toEqual(new Set(["#530530", "#530531"]));
     expect(load).toHaveBeenCalledTimes(3);
+  });
+
+  it("rejects the 0, 2, 1, 3 second sequence before it can alter crossing or history state", async () => {
+    let now = NOW;
+    const pipeline = new QualifiedMarketPipeline(async () => catalog, () => now);
+    await refreshAndMonitor(pipeline);
+    const accepted: number[] = [];
+    const crossings: number[] = [];
+    const historicalProbabilities: number[] = [];
+    let baseline: number | null = null;
+    for (const [offset, midpoint] of [[0, 0.60], [2, 0.72], [1, 0.61], [3, 0.73]] as const) {
+      now = NOW + offset * 1_000;
+      const update = pipeline.updateQuote({
+        coin: "#530530",
+        observedAt: now,
+        bestBid: midpoint - 0.01,
+        bestAsk: midpoint + 0.01,
+      });
+      if (!update) continue;
+      const crossing = didCrossThreshold({
+        operator: "above",
+        previousPrice: baseline,
+        currentPrice: update.price.yesProbability,
+        threshold: 0.70,
+      });
+      accepted.push(offset);
+      historicalProbabilities.push(update.price.yesProbability);
+      if (crossing) crossings.push(offset);
+      baseline = update.price.yesProbability;
+    }
+    expect(accepted).toEqual([0, 2, 3]);
+    expect(crossings).toEqual([2]);
+    expect(historicalProbabilities).toEqual([0.60, 0.72, 0.73]);
+    expect(historicalProbabilities.at(-1)! - historicalProbabilities[0]).toBeCloseTo(0.13);
+    expect(pipeline.qualifiedMarkets()[0]).toEqual(expect.objectContaining({
+      yesPrice: 0.73,
+      priceObservedAt: new Date(NOW + 3_000).toISOString(),
+      priceContinuityStartedAt: new Date(NOW).toISOString(),
+    }));
+  });
+
+  it("ignores exact duplicates and treats equal-timestamp conflicts as a continuity break", async () => {
+    let now = NOW;
+    const pipeline = new QualifiedMarketPipeline(async () => catalog, () => now);
+    await refreshAndMonitor(pipeline);
+    expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.59, bestAsk: 0.61 }))
+      .toEqual(expect.objectContaining({ continuous: false }));
+    expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.59, bestAsk: 0.61 })).toBeNull();
+    expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.70, bestAsk: 0.72 })).toBeNull();
+    expect(pipeline.qualifiedMarkets()).toEqual([]);
+    now += 1_000;
+    expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.71, bestAsk: 0.73 })?.continuous).toBe(false);
+  });
+
+  it("publishes unavailable coverage for unacknowledged markets and supports exactly 900 catalog entries", async () => {
+    const largeCatalog = Array.from({ length: 900 }, (_, index): Market => ({
+      id: String(index),
+      identityKey: `hip4:${index}:${index.toString(16).padStart(64, "0")}`,
+      name: `Market ${index}`,
+      yesCoin: `#${index}0`,
+      noCoin: `#${index}1`,
+      yesPrice: null,
+      noPrice: null,
+    }));
+    const pipeline = new QualifiedMarketPipeline(async () => largeCatalog, () => NOW);
+    await pipeline.refreshCatalog();
+    pipeline.setMonitoredCoins(["#00"]);
+    expect(pipeline.monitoringCoverage()).toEqual({
+      catalogMarkets: 900,
+      monitoredMarkets: 1,
+      unmonitoredMarkets: 899,
+      monitoredCoins: 1,
+    });
+    expect(pipeline.snapshotMarkets()).toHaveLength(900);
+    expect(pipeline.snapshotMarkets()[899]).toEqual(expect.objectContaining({ yesPrice: null, priceQuality: "unverified" }));
+
+    const oversized = new QualifiedMarketPipeline(async () => [...largeCatalog, {
+      ...largeCatalog[0], id: "900", identityKey: `hip4:900:${"f".repeat(64)}`, yesCoin: "#9000", noCoin: "#9001",
+    }], () => NOW);
+    await expect(oversized.refreshCatalog()).rejects.toThrow("supported market limit");
   });
 });

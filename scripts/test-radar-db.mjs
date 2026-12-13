@@ -191,7 +191,8 @@ try {
   assert.equal(sql(`set role service_role; ${begin(reserved)}`), "");
   sql("update public.radar_events set created_at=clock_timestamp()-interval '61 minutes';");
   assert.equal(sql(`set role service_role; ${claim(rateSubs[6], 1, randomUUID(), baseline, "7")}`), "t");
-  sql("update public.radar_events set created_at=clock_timestamp()-interval '31 days'; set role service_role; delete from public.radar_events where created_at < clock_timestamp()-interval '30 days';");
+  assert.notEqual(sql(`update public.radar_events set created_at=clock_timestamp()-interval '31 days';
+    set role service_role; select public.prune_radar_events_with_worker_lease(clock_timestamp()-interval '30 days','${holder}');`), "0");
   assert.equal(sql("select count(*) from public.radar_events;"), "0");
   // Missing endpoints cannot produce claims; null generations cannot bypass fencing.
   assert.equal(sql(`set role service_role; ${claim(rateSubs[6], null, randomUUID(), baseline, "7")}`), "f");

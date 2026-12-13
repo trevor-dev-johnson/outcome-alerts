@@ -10,11 +10,13 @@ export type QualifiedMarketUpdate = {
 };
 
 export const MARKET_CATALOG_REFRESH_MS = 60_000;
+export const MAX_MARKET_CATALOG_SIZE = 900;
 
 export class QualifiedMarketPipeline {
   private markets = new Map<string, Market>();
   private marketIdByCoin = new Map<string, string>();
   private quotes = new Map<string, BookQuote>();
+  private monitoredCoins = new Set<string>();
   private lastQualifiedAt = new Map<string, number>();
   private continuityStartedAt = new Map<string, number>();
   private lastCatalogRefreshAt: number | null = null;
@@ -45,6 +47,9 @@ export class QualifiedMarketPipeline {
   }
 
   private installCatalog(catalog: Market[], refreshedAt: number) {
+    if (catalog.length > MAX_MARKET_CATALOG_SIZE) {
+      throw new MarketMetadataIntegrityError("Catalog exceeds the supported market limit");
+    }
     const markets = new Map<string, Market>();
     const marketIdByCoin = new Map<string, string>();
     for (const market of catalog) {
@@ -78,6 +83,7 @@ export class QualifiedMarketPipeline {
     this.markets.clear();
     this.marketIdByCoin.clear();
     this.quotes.clear();
+    this.monitoredCoins.clear();
     this.lastQualifiedAt.clear();
     this.continuityStartedAt.clear();
     this.lastCatalogRefreshAt = refreshedAt;
@@ -87,12 +93,54 @@ export class QualifiedMarketPipeline {
     return new Set(this.marketIdByCoin.keys());
   }
 
+  setMonitoredCoins(coins: Iterable<string>) {
+    const next = new Set([...coins].filter((coin) => this.marketIdByCoin.has(coin)));
+    for (const coin of this.monitoredCoins) {
+      if (next.has(coin)) continue;
+      this.quotes.delete(coin);
+      const marketId = this.marketIdByCoin.get(coin);
+      if (marketId) {
+        this.lastQualifiedAt.delete(marketId);
+        this.continuityStartedAt.delete(marketId);
+      }
+    }
+    this.monitoredCoins = next;
+  }
+
+  monitoringCoverage() {
+    let monitoredMarkets = 0;
+    for (const market of this.markets.values()) {
+      if (this.monitoredCoins.has(market.yesCoin) || this.monitoredCoins.has(market.noCoin)) {
+        monitoredMarkets += 1;
+      }
+    }
+    return {
+      catalogMarkets: this.markets.size,
+      monitoredMarkets,
+      unmonitoredMarkets: this.markets.size - monitoredMarkets,
+      monitoredCoins: this.monitoredCoins.size,
+    };
+  }
+
   updateQuote(quote: BookQuote): QualifiedMarketUpdate | null {
     const marketId = this.marketIdByCoin.get(quote.coin);
-    if (!marketId) return null;
-    this.quotes.set(quote.coin, quote);
+    if (!marketId || !this.monitoredCoins.has(quote.coin)) return null;
     const market = this.markets.get(marketId);
     if (!market) return null;
+    const existing = this.quotes.get(quote.coin);
+    if (existing) {
+      if (quote.observedAt < existing.observedAt) return null;
+      if (quote.observedAt === existing.observedAt) {
+        if (quote.bestBid === existing.bestBid && quote.bestAsk === existing.bestAsk) return null;
+        // Conflicting observations at one source timestamp are ambiguous. Drop
+        // the side and force the next accepted quote to establish new continuity.
+        this.quotes.delete(quote.coin);
+        this.lastQualifiedAt.delete(marketId);
+        this.continuityStartedAt.delete(marketId);
+        return null;
+      }
+    }
+    this.quotes.set(quote.coin, quote);
     const price = qualifyMarketPrice(market, this.quotes, this.now());
     if (price.quality !== "qualified") return null;
     const previous = this.lastQualifiedAt.get(marketId);
@@ -110,14 +158,33 @@ export class QualifiedMarketPipeline {
   }
 
   qualifiedMarkets() {
+    return this.snapshotMarkets().filter((market) => market.priceQuality === "qualified");
+  }
+
+  snapshotMarkets() {
     const now = this.now();
-    const qualified: Market[] = [];
+    const snapshot: Market[] = [];
     for (const market of this.markets.values()) {
       const price = qualifyMarketPrice(market, this.quotes, now);
-      if (price.quality !== "qualified") continue;
       const continuityStartedAt = this.continuityStartedAt.get(market.id);
-      if (continuityStartedAt == null || continuityStartedAt > price.observedAt) continue;
-      qualified.push({
+      if (price.quality !== "qualified" || continuityStartedAt == null || continuityStartedAt > price.observedAt) {
+        snapshot.push({
+          ...market,
+          yesPrice: null,
+          noPrice: null,
+          priceQuality: "unverified",
+          priceProvenance: "legacy-unverified",
+          priceObservedAt: null,
+          priceContinuityStartedAt: null,
+          yesBestBid: null,
+          yesBestAsk: null,
+          noBestBid: null,
+          noBestAsk: null,
+          maxSpread: null,
+        });
+        continue;
+      }
+      snapshot.push({
         ...market,
         yesPrice: price.yesProbability,
         noPrice: price.noProbability,
@@ -132,6 +199,6 @@ export class QualifiedMarketPipeline {
         maxSpread: price.maxSpread,
       });
     }
-    return qualified.sort((a, b) => a.id.localeCompare(b.id));
+    return snapshot.sort((a, b) => a.id.localeCompare(b.id));
   }
 }

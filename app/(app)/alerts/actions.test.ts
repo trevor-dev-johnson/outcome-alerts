@@ -15,15 +15,18 @@ import { deleteAlert, disableAlert, enableAlert, rearmAlert } from "./actions";
 describe("alert action ownership", () => {
   const viewerId = "11111111-1111-4111-8111-111111111111";
   const filters: Array<[string, unknown]> = [];
+  const notFilters: Array<[string, string, unknown]> = [];
   const updates: Array<Record<string, unknown>> = [];
 
   beforeEach(() => {
     vi.clearAllMocks();
     filters.length = 0;
+    notFilters.length = 0;
     updates.length = 0;
     mocks.getViewer.mockResolvedValue({ id: viewerId, email: "owner@example.com", preview: false });
     const query = {
       eq(column: string, value: unknown) { filters.push([column, value]); return query; },
+      not(column: string, operator: string, value: unknown) { notFilters.push([column, operator, value]); return query; },
       then(resolve: (value: { data: null; error: null }) => unknown) { return Promise.resolve({ data: null, error: null }).then(resolve); },
     };
     mocks.createClient.mockResolvedValue({
@@ -60,6 +63,11 @@ describe("alert action ownership", () => {
       triggered_at: null,
       last_observed_price: null,
     })]);
+    expect(notFilters).toEqual([
+      ["market_identity_key", "is", null],
+      ["yes_coin", "is", null],
+      ["no_coin", "is", null],
+    ]);
   });
 
   it("does not advance the arm generation when disabling an alert", async () => {

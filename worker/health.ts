@@ -5,7 +5,7 @@ export type WorkerHealthStatus = "starting" | "healthy" | "stopping" | "degraded
 export type UpstreamAvailability = "starting" | "available" | "unavailable" | "stopped";
 export type WorkerLeaseStatus = "unacquired" | "active" | "lost" | "released";
 
-const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i;
+const COMMIT_PATTERN = /^[0-9a-f]{40}$/i;
 
 export function getSourceCommit(environment: Record<string, string | undefined> = process.env) {
   const candidate = environment.RAILWAY_GIT_COMMIT_SHA
@@ -24,6 +24,13 @@ export class WorkerHealthReporter {
   private identityConflictCount = 0;
   private historyContinuityResetCount = 0;
   private operationFailureCount = 0;
+  private lastDurableSnapshotPublicationAt: string | null = null;
+  private durablePublicationState: "pending" | "healthy" | "degraded" = "pending";
+  private consecutiveDurablePublicationFailures = 0;
+  private subscriptionCoverage = {
+    requested: 0, selected: 0, acknowledged: 0, rejected: 0, pending: 0, disconnected: 0,
+    catalogMarkets: 0, monitoredMarkets: 0, unmonitoredMarkets: 0,
+  };
   private upstreamAvailability: UpstreamAvailability = "starting";
   private workerLease: WorkerLeaseStatus = "unacquired";
   private timer: ReturnType<typeof setInterval> | null = null;
@@ -37,11 +44,7 @@ export class WorkerHealthReporter {
   ) {}
 
   start() {
-    this.status = this.schemaCompatibility === "compatible"
-      && this.sourceCommit !== "unknown"
-      && this.workerLease === "active"
-      ? "healthy"
-      : "degraded";
+    this.recomputeStatus();
     this.report();
     this.timer = setInterval(() => this.report(), this.intervalMs);
   }
@@ -68,14 +71,43 @@ export class WorkerHealthReporter {
   recordOperationFailure() { this.operationFailureCount += 1; }
   recordUpstreamAvailability(value: UpstreamAvailability) {
     this.upstreamAvailability = value;
-    if (value === "unavailable" && this.status === "healthy") this.status = "degraded";
-    if (value === "available" && this.schemaCompatibility === "compatible"
-      && this.sourceCommit !== "unknown" && this.workerLease === "active"
-      && this.status !== "stopping") this.status = "healthy";
+    this.recomputeStatus();
   }
   recordWorkerLease(value: WorkerLeaseStatus) {
     this.workerLease = value;
-    if (value === "lost") this.status = "degraded";
+    this.recomputeStatus();
+  }
+
+  recordDurableSnapshotPublication(timestamp: string) {
+    this.lastDurableSnapshotPublicationAt = timestamp;
+    this.consecutiveDurablePublicationFailures = 0;
+    this.durablePublicationState = "healthy";
+    this.recomputeStatus();
+  }
+
+  recordDurableSnapshotPublicationFailure() {
+    this.consecutiveDurablePublicationFailures += 1;
+    if (this.consecutiveDurablePublicationFailures >= 2) this.durablePublicationState = "degraded";
+    this.recomputeStatus();
+  }
+
+  recordSubscriptionCoverage(coverage: {
+    requested: number; selected: number; acknowledged: number;
+    rejected: number; pending: number; disconnected: number;
+    catalogMarkets?: number; monitoredMarkets?: number; unmonitoredMarkets?: number;
+  }) {
+    this.subscriptionCoverage = {
+      requested: coverage.requested,
+      selected: coverage.selected,
+      acknowledged: coverage.acknowledged,
+      rejected: coverage.rejected,
+      pending: coverage.pending,
+      disconnected: coverage.disconnected,
+      catalogMarkets: coverage.catalogMarkets ?? 0,
+      monitoredMarkets: coverage.monitoredMarkets ?? 0,
+      unmonitoredMarkets: coverage.unmonitoredMarkets ?? 0,
+    };
+    this.recomputeStatus();
   }
 
   recordDeliveryAttempt() {
@@ -98,6 +130,13 @@ export class WorkerHealthReporter {
         upstream: freshness(this.lastObservationAt),
         qualified: freshness(this.lastQualifiedObservationAt),
       },
+      durableSnapshotPublication: {
+        state: this.durablePublicationState,
+        lastSuccessfulAt: this.lastDurableSnapshotPublicationAt,
+        freshness: freshness(this.lastDurableSnapshotPublicationAt),
+        consecutiveFailures: this.consecutiveDurablePublicationFailures,
+      },
+      subscriptionCoverage: { ...this.subscriptionCoverage },
       deliveryAttemptCount: this.deliveryAttemptCount,
       schemaCompatibility: this.schemaCompatibility,
       databaseCompatibility: this.schemaCompatibility,
@@ -116,5 +155,23 @@ export class WorkerHealthReporter {
 
   private report() {
     console.info("worker_health", this.snapshot());
+  }
+
+  private recomputeStatus() {
+    if (this.status === "stopping") return;
+    const coverageHealthy = this.subscriptionCoverage.requested === 0
+      || (this.subscriptionCoverage.rejected === 0
+        && this.subscriptionCoverage.pending === 0
+        && this.subscriptionCoverage.disconnected === 0
+        && this.subscriptionCoverage.acknowledged === this.subscriptionCoverage.selected);
+    this.status = this.schemaCompatibility === "compatible"
+      && this.sourceCommit !== "unknown"
+      && this.workerLease === "active"
+      && this.upstreamAvailability === "available"
+      && this.durablePublicationState === "healthy"
+      && coverageHealthy
+      && this.identityConflictCount === 0
+      ? "healthy"
+      : "degraded";
   }
 }

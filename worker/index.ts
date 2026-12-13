@@ -27,7 +27,7 @@ async function main() {
   const health = new WorkerHealthReporter(getSourceCommit(), deliveryMode, schemaCompatibility);
   if (schemaCompatibility !== "compatible") throw new Error("worker_schema_incompatible");
   const lease = createSupabaseWorkerLease(supabase);
-  const bot = createTelegramBot(requireServerEnv("TELEGRAM_BOT_TOKEN"), supabase);
+  const bot = createTelegramBot(requireServerEnv("TELEGRAM_BOT_TOKEN"), supabase, lease.holderId);
   const evaluator = new AlertEvaluator(supabase, bot, {
     deliveryEnabled: () => deliveryMode === "active",
     requireFreshBaseline: true,
@@ -49,9 +49,12 @@ async function main() {
       throw error;
     }
     recordedMarkets = prices.qualifiedMarkets();
-    return recordedMarkets;
+    return prices.snapshotMarkets();
   };
-  const history = new MarketHistoryRecorder(createSupabaseMarketHistoryStore(supabase), loadQualifiedMarkets);
+  const history = new MarketHistoryRecorder(
+    createSupabaseMarketHistoryStore(supabase, lease.holderId),
+    loadQualifiedMarkets,
+  );
   const stream = new HyperliquidStream(process.env.HYPERLIQUID_WS_URL ?? "wss://api.hyperliquid.xyz/ws", async (quote) => {
     health.recordObservation();
     const update = prices.updateQuote(quote);
@@ -64,7 +67,10 @@ async function main() {
     ]);
   }, (status) => health.recordUpstreamAvailability(
     status === "connected" ? "available" : status === "stopped" ? "stopped" : "unavailable",
-  ));
+  ), (coverage) => {
+    prices.setMonitoredCoins(coverage.acknowledgedCoins);
+    health.recordSubscriptionCoverage({ ...coverage, ...prices.monitoringCoverage() });
+  });
   const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
     alertSyncIntervalMs: getAlertSyncInterval(),
     historyIntervalMs: QUALIFIED_SNAPSHOT_INTERVAL_MS,

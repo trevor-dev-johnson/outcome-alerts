@@ -5,11 +5,32 @@ import { privacySafeError } from "./logging";
 type QuoteHandler = (quote: BookQuote) => void | Promise<void>;
 type StreamStatusHandler = (status: "connecting" | "connected" | "disconnected" | "error" | "stopped") => void;
 
+export type HyperliquidSubscriptionCoverage = {
+  requested: number;
+  selected: number;
+  acknowledged: number;
+  rejected: number;
+  pending: number;
+  disconnected: number;
+  acknowledgedCoins: ReadonlySet<string>;
+};
+type CoverageHandler = (coverage: HyperliquidSubscriptionCoverage) => void;
+
 export const HYPERLIQUID_HEARTBEAT_INTERVAL_MS = 50_000;
+// Hyperliquid documents these as aggregate API limits. This worker deliberately
+// uses one socket and never treats extra connections as additional capacity.
+export const HYPERLIQUID_MAX_SUBSCRIPTIONS = 1_000;
+export const HYPERLIQUID_WORKER_CONNECTIONS = 1;
 
 export class HyperliquidStream {
   private socket: WebSocket | null = null;
+  private requestedCoins = new Set<string>();
   private coins = new Set<string>();
+  private acknowledgedCoins = new Set<string>();
+  private pendingCoins = new Set<string>();
+  private rejectedCoins = new Set<string>();
+  private capacityRejectedCoins = new Set<string>();
+  private connected = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private reconnectAttempt = 0;
@@ -21,6 +42,7 @@ export class HyperliquidStream {
     private readonly url: string,
     private readonly onQuote: QuoteHandler,
     private readonly onStatus: StreamStatusHandler = () => undefined,
+    private readonly onCoverage: CoverageHandler = () => undefined,
   ) {}
 
   start() {
@@ -35,6 +57,10 @@ export class HyperliquidStream {
     this.reconnectTimer = null;
     this.clearHeartbeat();
     this.pendingQuotes.clear();
+    this.connected = false;
+    this.acknowledgedCoins.clear();
+    this.pendingCoins.clear();
+    this.reportCoverage();
     this.onStatus("stopped");
     const socket = this.socket;
     this.socket = null;
@@ -42,11 +68,38 @@ export class HyperliquidStream {
   }
 
   setCoins(nextCoins: Iterable<string>) {
-    const next = new Set(nextCoins);
-    for (const coin of this.coins) if (!next.has(coin)) this.send("unsubscribe", coin);
-    for (const coin of next) if (!this.coins.has(coin)) this.send("subscribe", coin);
-    this.coins = next;
+    const requested = new Set(nextCoins);
+    const selected = new Set([...requested].slice(0, HYPERLIQUID_MAX_SUBSCRIPTIONS));
+    const capacityRejected = new Set([...requested].slice(HYPERLIQUID_MAX_SUBSCRIPTIONS));
+    for (const coin of this.coins) if (!selected.has(coin)) this.send("unsubscribe", coin);
+    for (const coin of selected) {
+      if (!this.coins.has(coin) && this.connected) {
+        this.pendingCoins.add(coin);
+        this.send("subscribe", coin);
+      }
+    }
+    for (const coin of this.acknowledgedCoins) if (!selected.has(coin)) this.acknowledgedCoins.delete(coin);
+    for (const coin of this.pendingCoins) if (!selected.has(coin)) this.pendingCoins.delete(coin);
+    for (const coin of this.rejectedCoins) if (!selected.has(coin)) this.rejectedCoins.delete(coin);
+    this.requestedCoins = requested;
+    this.coins = selected;
+    this.capacityRejectedCoins = capacityRejected;
+    this.reportCoverage();
   }
+
+  coverage(): HyperliquidSubscriptionCoverage {
+    return {
+      requested: this.requestedCoins.size,
+      selected: this.coins.size,
+      acknowledged: this.acknowledgedCoins.size,
+      rejected: this.rejectedCoins.size + this.capacityRejectedCoins.size,
+      pending: this.pendingCoins.size,
+      disconnected: this.connected ? 0 : this.coins.size,
+      acknowledgedCoins: new Set(this.acknowledgedCoins),
+    };
+  }
+
+  private reportCoverage() { this.onCoverage(this.coverage()); }
 
   private connect() {
     if (this.stopped) return;
@@ -57,9 +110,14 @@ export class HyperliquidStream {
     socket.on("open", () => {
       if (this.socket !== socket || this.stopped) return;
       this.reconnectAttempt = 0;
+      this.connected = true;
+      this.acknowledgedCoins.clear();
+      this.rejectedCoins.clear();
+      this.pendingCoins = new Set(this.coins);
       console.info("hyperliquid_connected", { subscriptions: this.coins.size });
       this.onStatus("connected");
       for (const coin of this.coins) this.send("subscribe", coin);
+      this.reportCoverage();
       this.startHeartbeat(socket);
     });
     socket.on("message", (raw) => {
@@ -72,9 +130,13 @@ export class HyperliquidStream {
     socket.on("close", (code) => {
       if (this.socket !== socket) return;
       this.socket = null;
+      this.connected = false;
+      this.acknowledgedCoins.clear();
+      this.pendingCoins.clear();
       this.clearHeartbeat();
       console.warn("hyperliquid_disconnected", { code });
       this.onStatus("disconnected");
+      this.reportCoverage();
       if (this.stopped) return;
       const delay = Math.min(30_000, 1_000 * 2 ** this.reconnectAttempt++) + Math.floor(Math.random() * 500);
       this.reconnectTimer = setTimeout(() => {
@@ -108,6 +170,9 @@ export class HyperliquidStream {
       const message = JSON.parse(raw) as {
         channel?: string;
         data?: {
+          method?: string;
+          status?: string;
+          subscription?: { type?: string; coin?: string };
           coin?: string;
           time?: number;
           bbo?: Array<{ px?: string; sz?: string } | null>;
@@ -117,7 +182,26 @@ export class HyperliquidStream {
         console.debug("hyperliquid_heartbeat_received");
         return;
       }
+      if (message.channel === "subscriptionResponse") {
+        const coin = message.data?.subscription?.coin;
+        if (message.data?.subscription?.type !== "bbo" || !coin || !this.coins.has(coin)) return;
+        this.pendingCoins.delete(coin);
+        if (message.data.status && message.data.status !== "ok") {
+          this.acknowledgedCoins.delete(coin);
+          this.rejectedCoins.add(coin);
+        } else {
+          this.rejectedCoins.delete(coin);
+          this.acknowledgedCoins.add(coin);
+        }
+        this.reportCoverage();
+        return;
+      }
       if (message.channel !== "bbo" || !message.data?.coin) return;
+      if (!this.coins.has(message.data.coin)) return;
+      this.pendingCoins.delete(message.data.coin);
+      this.rejectedCoins.delete(message.data.coin);
+      this.acknowledgedCoins.add(message.data.coin);
+      this.reportCoverage();
       const [bid, ask] = message.data.bbo ?? [];
       const parseLevel = (level: { px?: string; sz?: string } | null | undefined) => {
         const price = Number(level?.px);

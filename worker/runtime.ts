@@ -21,7 +21,9 @@ type RuntimeOptions = {
   shutdownTimeoutMs: number;
   deliveryMode: AlertDeliveryMode;
   historyEnabled: boolean;
-  health: Pick<WorkerHealthReporter, "start" | "stop" | "recordWorkerLease" | "recordOperationFailure">;
+  health: Pick<WorkerHealthReporter,
+    "start" | "stop" | "recordWorkerLease" | "recordOperationFailure"
+    | "recordDurableSnapshotPublication" | "recordDurableSnapshotPublicationFailure">;
   lease: WorkerLease;
   leaseHeartbeatMs: number;
   additionalCoins?: () => Iterable<string>;
@@ -126,7 +128,14 @@ export class WorkerRuntime {
 
   private syncMarketHistory() {
     return this.runTracked("market_history", async () => {
-      const result = await this.history.record();
+      let result: Awaited<ReturnType<MarketHistoryRecorder["record"]>>;
+      try {
+        result = await this.history.record();
+      } catch (error) {
+        this.options.health.recordDurableSnapshotPublicationFailure();
+        throw error;
+      }
+      if (result.publishedAt) this.options.health.recordDurableSnapshotPublication(result.publishedAt);
       console.info("market_history_recorded", result);
       this.updateStreamCoins();
       if (this.acceptingWork && result.inserted > 0 && this.options.radar) {

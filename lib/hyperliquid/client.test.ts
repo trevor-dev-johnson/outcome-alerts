@@ -56,6 +56,7 @@ function qualifiedRows(overrides: Record<string, unknown> = {}) {
     venue: null,
     protocol_native: false,
     closes_at: null,
+    price_available: true,
     yes_probability: 0.34,
     no_probability: 0.66,
     price_observed_at: now,

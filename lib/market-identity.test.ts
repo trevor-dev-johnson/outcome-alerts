@@ -94,4 +94,13 @@ describe("canonical HIP-4 identity", () => {
     expect(reordered.name).toBe(first.name);
     expect(reordered.identityKey).toBe(first.identityKey);
   });
+
+  it("does not replace an identity for harmless display-only descriptor additions", () => {
+    const first = assembleCanonicalMarkets({ outcomes: [binary(13)], questions: [] })[0];
+    const decorated = assembleCanonicalMarkets({ outcomes: [binary(13, {
+      description: "perp:BTC|threshold:50000|time:20261231-0000|displayLabel:Bitcoin year-end",
+    })], questions: [] })[0];
+    expect(decorated.name).toBe(first.name);
+    expect(decorated.identityKey).toBe(first.identityKey);
+  });
 });

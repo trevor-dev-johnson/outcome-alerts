@@ -174,8 +174,10 @@ export function createRadarStore(client: SupabaseClient, workerLeaseHolderId: st
       });
     },
     async prune(before) {
-      const { error } = await client.from("radar_events").delete().lt("created_at", before).abortSignal(AbortSignal.timeout(5_000));
-      if (error) throw error;
+      await rpc<void>("prune_radar_events_with_worker_lease", {
+        p_before: before,
+        p_holder_id: workerLeaseHolderId,
+      });
     },
   };
 }
