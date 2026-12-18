@@ -116,6 +116,14 @@ export function qualifyMarketPrice(
     return { quality: "unqualified", reason: strongestReason(yes, no) };
   }
 
+  // A missing companion differs from a received but invalid book.
+  if (!qualifiedYes && yes !== "missing") {
+    return { quality: "unqualified", reason: yes };
+  }
+  if (!qualifiedNo && no !== "missing") {
+    return { quality: "unqualified", reason: no };
+  }
+
   if (qualifiedYes && qualifiedNo) {
     const noImpliedYes = 1 - no.midpoint;
     if (Math.abs(yes.midpoint - noImpliedYes) > MAX_COMPLEMENT_DIVERGENCE) {

@@ -56,6 +56,28 @@ describe("unified market price qualification", () => {
     expect(qualify(quote("#10", 0.4, 0.5, NOW + 2_001))).toEqual({ quality: "unqualified", reason: "future" });
   });
 
+  it("allows a valid NO book when the YES book is genuinely missing", () => {
+    expect(qualify(quote("#11", 0.22, 0.26))).toEqual(expect.objectContaining({
+      quality: "qualified",
+      provenance: "hyperliquid-bbo-no",
+      yesProbability: 0.76,
+    }));
+  });
+
+  it.each([
+    ["crossed", 0.70, 0.60, NOW],
+    ["malformed", Number.NaN, 0.50, NOW],
+    ["one-sided", 0.40, null, NOW],
+    ["wide-spread", 0.10, 0.90, NOW],
+    ["stale", 0.49, 0.51, NOW - MAX_BOOK_AGE_MS - 1],
+    ["future", 0.49, 0.51, NOW + 2_001],
+  ] as const)("rejects a present %s companion book in either orientation", (reason, bid, ask, observedAt) => {
+    expect(qualify(quote("#10", 0.49, 0.51), quote("#11", bid, ask, observedAt)))
+      .toEqual({ quality: "unqualified", reason });
+    expect(qualify(quote("#10", bid, ask, observedAt), quote("#11", 0.49, 0.51)))
+      .toEqual({ quality: "unqualified", reason });
+  });
+
   it("accepts the spread boundary and rejects anything wider", () => {
     expect(qualify(quote("#10", 0.4, 0.4 + MAX_ABSOLUTE_SPREAD)).quality).toBe("qualified");
     expect(qualify(quote("#10", 0.4, 0.4 + MAX_ABSOLUTE_SPREAD + 0.000001)))

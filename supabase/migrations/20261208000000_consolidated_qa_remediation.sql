@@ -261,6 +261,26 @@ revoke insert,update,delete,truncate on public.alerts,public.alert_delivery_clai
   from service_role;
 revoke update on public.profiles from service_role;
 
+-- Lease rows are private to the owner and the existing lease RPCs.
+-- Table revocations alone do not remove separately granted column privileges.
+revoke all privileges on table public.worker_runtime_leases
+  from public,anon,authenticated,service_role;
+do $$
+declare lease_columns text;
+begin
+  select pg_catalog.string_agg(pg_catalog.quote_ident(attname), ', ' order by attnum)
+    into lease_columns from pg_catalog.pg_attribute
+    where attrelid='public.worker_runtime_leases'::pg_catalog.regclass
+      and attnum>0 and not attisdropped;
+  if lease_columns is null then
+    raise exception 'Worker lease columns are missing';
+  end if;
+  execute pg_catalog.format(
+    'revoke all privileges (%s) on table public.worker_runtime_leases from public,anon,authenticated,service_role',
+    lease_columns
+  );
+end $$;
+
 create function public.worker_database_contract_status()
 returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare required_ok boolean;reader_ok boolean;legacy_ok boolean;writes_ok boolean;
@@ -306,10 +326,31 @@ begin
     ('public.alerts'),('public.alert_delivery_claims'),('public.market_probability_observations'),
     ('public.market_current_snapshot_batches'),('public.market_current_snapshot_markets'),
     ('public.radar_accounts'),('public.radar_subscriptions'),('public.radar_events'),
-    ('public.telegram_connection_tokens')
+    ('public.telegram_connection_tokens'),('public.worker_runtime_leases')
   ) tables(table_name) cross join (values('INSERT'),('UPDATE'),('DELETE'),('TRUNCATE')) privileges(privilege);
   writes_ok := coalesce(writes_ok,false)
-    and not pg_catalog.has_table_privilege('service_role','public.profiles','UPDATE');
+    and not pg_catalog.has_table_privilege('service_role','public.profiles','UPDATE')
+    and not exists (
+      select 1
+      from (values('anon'),('authenticated'),('service_role')) roles(role_name)
+      cross join (values('SELECT'),('INSERT'),('UPDATE'),('DELETE'),
+        ('TRUNCATE'),('REFERENCES'),('TRIGGER')) privileges(privilege)
+      where pg_catalog.has_table_privilege(role_name,'public.worker_runtime_leases',privilege)
+    )
+    and not exists (
+      select 1
+      from (values('anon'),('authenticated'),('service_role')) roles(role_name)
+      cross join (values('SELECT'),('INSERT'),('UPDATE'),('REFERENCES')) privileges(privilege)
+      where pg_catalog.has_any_column_privilege(role_name,'public.worker_runtime_leases',privilege)
+    );
+  -- MAINTAIN was introduced in PostgreSQL 17.
+  if pg_catalog.current_setting('server_version_num')::integer >= 170000 then
+    writes_ok := writes_ok and not exists (
+      select 1
+      from (values('anon'),('authenticated'),('service_role')) roles(role_name)
+      where pg_catalog.has_table_privilege(role_name,'public.worker_runtime_leases','MAINTAIN')
+    );
+  end if;
   return pg_catalog.jsonb_build_object(
     'contractVersion',2,'requiredPrivileges',coalesce(required_ok,false) and coalesce(reader_ok,false),
     'legacyRevocations',coalesce(legacy_ok,false),'directWritesRevoked',coalesce(writes_ok,false),

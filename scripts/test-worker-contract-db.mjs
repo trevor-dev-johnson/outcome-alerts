@@ -82,7 +82,8 @@ try {
   for (const line of inventory.split(/\r?\n/)) assert.match(line, /=false$/);
   assert.equal(sql("select has_function_privilege('service_role','public.complete_alert_delivery(uuid,uuid)','EXECUTE');"), "f");
   for (const table of ["alerts", "alert_delivery_claims", "market_probability_observations", "market_current_snapshot_batches",
-    "market_current_snapshot_markets", "radar_accounts", "radar_subscriptions", "radar_events", "telegram_connection_tokens"]) {
+    "market_current_snapshot_markets", "radar_accounts", "radar_subscriptions", "radar_events", "telegram_connection_tokens",
+    "worker_runtime_leases"]) {
     for (const privilege of ["INSERT", "UPDATE", "DELETE", "TRUNCATE"]) {
       assert.equal(sql(`select has_table_privilege('service_role','public.${table}','${privilege}');`), "f");
     }
@@ -90,7 +91,28 @@ try {
   assert.equal(sql("select has_table_privilege('service_role','public.profiles','UPDATE');"), "f");
   expectError(service(`update public.alerts set last_observed_price=.1 where id='${alertId}';`));
   expectError(service("truncate public.alert_delivery_claims;"));
-  console.log("PASS effective catalog ACL inventory, legacy RPC revocation, and direct-write denial");
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    for (const privilege of ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER", "MAINTAIN"]) {
+      assert.equal(sql(`select has_table_privilege('${role}','public.worker_runtime_leases','${privilege}');`), "f");
+    }
+    for (const privilege of ["SELECT", "INSERT", "UPDATE", "REFERENCES"]) {
+      assert.equal(sql(`select has_any_column_privilege('${role}','public.worker_runtime_leases','${privilege}');`), "f");
+    }
+  }
+  expectError(service("select * from public.worker_runtime_leases;"));
+  // Temporary permission changes must make the contract incompatible.
+  // Every change is rolled back inside this disposable database.
+  for (const grant of [
+    "grant select on public.worker_runtime_leases to service_role",
+    "grant update on public.worker_runtime_leases to service_role",
+    "grant select(contract_version) on public.worker_runtime_leases to authenticated",
+    "grant select on public.worker_runtime_leases to public",
+  ]) {
+    assert.equal(sql(`begin; ${grant}; set local role service_role;
+      select public.worker_database_contract_status()->>'compatible'; rollback;`), "false");
+  }
+  assert.equal(JSON.parse(sql(service("select public.worker_database_contract_status();"))).compatible, true);
+  console.log("PASS effective catalog ACL inventory, legacy RPC revocation, direct-write denial, and lease permission drift detection");
 
   // Populate a legacy claim as the owner, then prove service_role cannot use the obsolete completion overload.
   sql(`update public.alerts set market_identity_key='${identity}',yes_coin='#90000',no_coin='#90001' where id='${alertId}';
