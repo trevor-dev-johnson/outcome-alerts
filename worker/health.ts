@@ -8,9 +8,9 @@ export type WorkerLeaseStatus = "unacquired" | "active" | "lost" | "released";
 const COMMIT_PATTERN = /^[0-9a-f]{40}$/i;
 
 export function getSourceCommit(environment: Record<string, string | undefined> = process.env) {
-  const candidate = environment.RAILWAY_GIT_COMMIT_SHA
-    ?? environment.VERCEL_GIT_COMMIT_SHA
-    ?? environment.SOURCE_COMMIT;
+  const candidate = environment.SOURCE_COMMIT
+    ?? environment.RAILWAY_GIT_COMMIT_SHA
+    ?? environment.VERCEL_GIT_COMMIT_SHA;
   return candidate && COMMIT_PATTERN.test(candidate) ? candidate.toLowerCase() : "unknown";
 }
 

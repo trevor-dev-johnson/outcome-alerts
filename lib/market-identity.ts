@@ -222,7 +222,9 @@ function contestKey(descriptor: Record<string, string>) {
 function contestCompetitions(items: OutcomeMetaItem[]) {
   const result = new Map<string, string | null>();
   for (const item of items) {
-    const descriptor = parseDescriptor(item.description);
+    let descriptor: Record<string, string>;
+    try { descriptor = parseDescriptor(item.description); }
+    catch { continue; }
     const key = contestKey(descriptor);
     if (!key || !descriptor.competition) continue;
     const current = result.get(key);
@@ -317,9 +319,12 @@ export function assembleCanonicalMarkets(metadata: OutcomeMetadata): Market[] {
   for (const [id, item] of outcomeById) {
     if (excluded.has(id) || item.name === "Recurring Named Outcome" || item.name?.includes("Fallback")) continue;
     let own: Record<string, string>;
-    try { own = parseDescriptor(item.description); }
-    catch { continue; }
     const question = questionByOutcome.get(id);
+    try {
+      own = parseDescriptor(item.description);
+      parseDescriptor(question?.description);
+    }
+    catch { continue; }
     const sides = resolveSides(item, own);
     const name = canonicalName(item, question);
     const expiration = closesAt(item, question);
@@ -351,13 +356,17 @@ export function assembleCanonicalMarkets(metadata: OutcomeMetadata): Market[] {
   }
 
   const names = new Map<string, string>();
+  const ambiguousIdentities = new Set<string>();
   for (const market of result) {
     const normalized = market.name.trim().toLocaleLowerCase("en-US");
     const existing = names.get(normalized);
     if (existing && existing !== market.identityKey) {
-      throw new MarketMetadataIntegrityError("Canonical market titles remain ambiguous");
+      ambiguousIdentities.add(existing);
+      ambiguousIdentities.add(market.identityKey!);
     }
     names.set(normalized, market.identityKey!);
   }
-  return result.sort((a, b) => Number(a.id) - Number(b.id));
+  return result
+    .filter((market) => !ambiguousIdentities.has(market.identityKey!))
+    .sort((a, b) => Number(a.id) - Number(b.id));
 }

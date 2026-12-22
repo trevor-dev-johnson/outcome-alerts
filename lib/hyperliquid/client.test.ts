@@ -356,7 +356,7 @@ describe("public HIP-4 market snapshot cache", () => {
     }));
     const { fetchMarketCatalog } = await importClient();
 
-    await expect(fetchMarketCatalog()).rejects.toThrow("Canonical market titles remain ambiguous");
+    await expect(fetchMarketCatalog()).resolves.toEqual([]);
   });
 });
 

@@ -74,6 +74,54 @@ describe("canonical HIP-4 identity", () => {
     expect(() => assembleCanonicalMarkets({ outcomes, questions })).toThrow(MarketMetadataIntegrityError);
   });
 
+  it("isolates malformed descriptors while preserving independently verified markets", () => {
+    const outcomes = [
+      binary(10),
+      { outcome: 20, name: "template fallback", description: "other", sideSpecs: [{ name: "Yes" }, { name: "No" }], quoteToken: "USDC" },
+      binary(21, { description: "perp:ETH|threshold:6000|time:20261231-0000" }),
+      binary(30, { description: "other" }),
+    ];
+    const questions = [{
+      question: 2,
+      name: "template:binaryQuestion",
+      description: "class:binary|resolutionDeadline:20261231-0000",
+      fallbackOutcome: 20,
+      namedOutcomes: [21],
+      settledNamedOutcomes: [],
+    }];
+
+    expect(assembleCanonicalMarkets({ outcomes, questions }).map((market) => market.id))
+      .toEqual(["10", "21"]);
+  });
+
+  it("rejects children of a malformed parent without discarding independent markets", () => {
+    const outcomes = [
+      binary(10),
+      { outcome: 20, name: "Recurring Fallback", description: "x:y", sideSpecs: [{ name: "Yes" }, { name: "No" }], quoteToken: "USDC" },
+      binary(21),
+    ];
+    const questions = [{
+      question: 2,
+      description: "other",
+      fallbackOutcome: 20,
+      namedOutcomes: [21],
+      settledNamedOutcomes: [],
+    }];
+
+    expect(assembleCanonicalMarkets({ outcomes, questions }).map((market) => market.id)).toEqual(["10"]);
+  });
+
+  it("rejects only title-ambiguous markets while preserving unrelated identities", () => {
+    expect(assembleCanonicalMarkets({
+      outcomes: [
+        binary(10),
+        binary(11),
+        binary(12, { description: "perp:ETH|threshold:6000|time:20261231-0000" }),
+      ],
+      questions: [],
+    }).map((market) => market.id)).toEqual(["12"]);
+  });
+
   it("changes identity for a recurring replacement and excludes settled children", () => {
     const first = assembleCanonicalMarkets({ outcomes: [binary(7)], questions: [] })[0];
     const replacement = assembleCanonicalMarkets({ outcomes: [binary(7, {

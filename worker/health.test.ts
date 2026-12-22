@@ -21,6 +21,13 @@ describe("worker health reporting", () => {
     expect(getSourceCommit({})).toBe("unknown");
   });
 
+  it("prefers explicitly verified deployment metadata over provider metadata", () => {
+    expect(getSourceCommit({
+      SOURCE_COMMIT: "628F42C9228DC3ED9D42B0D5D3C7A5A36343A41D",
+      RAILWAY_GIT_COMMIT_SHA: "F8CF2B7FF16C2FC40FBFFFFB9A3A79207A08FE05",
+    })).toBe("628f42c9228dc3ed9d42b0d5d3c7a5a36343a41d");
+  });
+
   it("reports privacy-safe process state and counters", () => {
     const now = new Date("2026-12-06T14:26:00.000Z");
     const reporter = new WorkerHealthReporter("f8cf2b7ff16c2fc40fbffffb9a3a79207a08fe05", "suspended", "compatible", 60_000, () => now);
