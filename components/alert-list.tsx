@@ -93,10 +93,10 @@ function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketCont
     {legacy && <div className="alert-state-note">Legacy alert is not monitored. Delete and recreate it from the current market.</div>}
     {!legacy && alert.status === "active" && <div className="alert-state-note">
       {targetPosition == null
-        ? "Probability unavailable. This alert remains active."
+        ? "Probability unavailable. Alert saved; Telegram delivery is suspended."
         : targetPosition.direction === "at"
-          ? "At target · Monitoring for crossing."
-          : `${(targetPosition.distance * 100).toFixed(1)} pp ${targetPosition.direction} target · Monitoring for crossing.`}
+          ? "At target · Alert saved; delivery suspended."
+          : `${(targetPosition.distance * 100).toFixed(1)} pp ${targetPosition.direction} target · Delivery suspended.`}
     </div>}
     {!legacy && alert.status === "triggered" && <div className="alert-state-note alert-state-note-triggered"><CheckCircle2 size={15} aria-hidden="true" />Triggered {formatRelativeTime(alert.triggered_at)}</div>}
     {!legacy && alert.status === "disabled" && <div className="alert-state-note">Not monitoring this market.</div>}

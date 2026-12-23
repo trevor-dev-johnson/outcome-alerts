@@ -331,6 +331,8 @@ export function MarketList({
   };
 
   const categoryCount = new Set(markets.map((market) => market.category).filter(Boolean)).size;
+  const qualifiedPriceCount = markets.filter((market) => market.priceQuality === "qualified"
+    && market.yesPrice != null && market.noPrice != null).length;
   const views = [
     ["grid", "Grid", LayoutGrid],
     ["table", "Terminal", Table2],
@@ -340,7 +342,7 @@ export function MarketList({
     {showIntro && <section className="lab-welcome" aria-labelledby="markets-welcome-title">
       <button type="button" aria-label="Dismiss welcome message" onClick={() => { window.localStorage.setItem("oddsup-markets-intro", "dismissed"); setShowIntro(false); }}><X size={17} aria-hidden="true" /></button>
       <h2 id="markets-welcome-title">Welcome to oddsUp.</h2>
-      <p>Explore Hyperliquid outcome markets, see which probabilities are moving, and set Telegram alerts for the levels that matter to you.</p>
+      <p>Explore Hyperliquid outcome markets, see which probabilities are moving, and save thresholds for the levels that matter to you.</p>
       <strong>Browse freely. No account needed.</strong>
     </section>}
     <header className="lab-page-heading"><div><h1>Markets</h1><p>Discover and monitor outcome markets.</p></div><div className="lab-view-switcher" aria-label="Market layout">
@@ -351,6 +353,7 @@ export function MarketList({
       <div><span>24h volume</span><strong>{formatVolume24hUsd(volume24hUsd)}</strong></div>
       <div><span>Categories</span><strong>{categoryCount}</strong></div>
     </section>
+    <div className="notice" role="status">Live catalog: {markets.length} markets discovered. Qualified prices: {qualifiedPriceCount}. A dash means the market is listed, but a current probability is unavailable because its observed order books have not passed every freshness, two-sidedness, spread, and YES/NO consistency check.</div>
     <section className="market-discovery" aria-label="Market discovery filters">
       <MarketFilterControls
         idPrefix="market"

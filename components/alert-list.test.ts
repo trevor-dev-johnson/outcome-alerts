@@ -40,7 +40,7 @@ describe("AlertList", () => {
     expect(html).toContain("Crosses above 70.0%");
     expect(html).toContain("Current probability");
     expect(html).toContain("66.0%");
-    expect(html).toContain("4.0 pp below target · Monitoring for crossing.");
+    expect(html).toContain("4.0 pp below target · Delivery suspended.");
     expect(html).toContain('aria-label="Disable alert for Will Boston beat New York?"');
     expect(html).toContain(">Disable</button>");
     expect(html.match(/Created /g)).toHaveLength(1);
@@ -75,7 +75,7 @@ describe("AlertList", () => {
     expect(getAlertDistance(alert)).toBeCloseTo(0.014);
     expect(position?.distance).toBeCloseTo(0.014);
     expect(position?.direction).toBe("above");
-    expect(html).toContain("1.4 pp above target · Monitoring for crossing.");
+    expect(html).toContain("1.4 pp above target · Delivery suspended.");
     expect(html).not.toContain("Target reached");
     expect(html).not.toContain("Triggered");
   });

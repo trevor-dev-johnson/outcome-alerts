@@ -294,7 +294,7 @@ export function MoversResults({
         <span aria-live="polite">{visibleMovers.length} {visibleMovers.length === 1 ? "market" : "markets"} · {selectedWindow} movement</span>
         <span>Ranked by absolute change · pp</span>
       </div>
-      {snapshot.insufficientHistoryCount > 0 && <p className="movers-collecting-note">{snapshot.insufficientHistoryCount} collecting {selectedWindow} history</p>}
+      {snapshot.insufficientHistoryCount > 0 && <p className="movers-collecting-note">{snapshot.insufficientHistoryCount} collecting a {windowLabel(selectedWindow)} baseline</p>}
 
       {filtersActive && visibleMovers.length === 0 ? <section className="movers-search-empty" aria-live="polite">
         <h2>No Movers match the selected filters</h2>

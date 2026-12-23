@@ -68,6 +68,7 @@ async function main() {
   }, (status) => health.recordUpstreamAvailability(
     status === "connected" ? "available" : status === "stopped" ? "stopped" : "unavailable",
   ), (coverage) => {
+    stream.setCoinPairs(prices.coinPairs());
     prices.setMonitoredCoins(coverage.acknowledgedCoins);
     health.recordSubscriptionCoverage({ ...coverage, ...prices.monitoringCoverage() });
   });

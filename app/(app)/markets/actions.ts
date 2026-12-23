@@ -56,8 +56,8 @@ export async function createAlert(_: AlertFormState, formData: FormData): Promis
   revalidatePath("/alerts");
   return {
     success: profile?.telegram_chat_id
-      ? "Alert armed. We’ll notify you when the probability crosses your threshold."
-      : "Alert saved. Connect Telegram to receive this notification.",
+      ? "Alert saved. Telegram delivery is currently suspended."
+      : "Alert saved. You may connect Telegram, but delivery is currently suspended.",
     alertId: alert.id,
     needsTelegram: !profile?.telegram_chat_id,
   };

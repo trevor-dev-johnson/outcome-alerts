@@ -52,7 +52,7 @@ describe("SettingsPage UI states", () => {
     expect(errorHtml).toContain("Could not disconnect Telegram. Please try again.");
     expect(errorHtml).toContain('role="alert"');
     const connectHtml = renderToStaticMarkup(await SettingsPage({ searchParams: Promise.resolve({ connect: "telegram" }) }));
-    expect(connectHtml).toContain("Your alert is saved. Connect Telegram");
+    expect(connectHtml).toContain("Your alert is saved. You may connect Telegram, but delivery remains suspended.");
     expect(connectHtml).toContain('role="status"');
     expect(connectHtml).toContain("settings-row-focus");
   });

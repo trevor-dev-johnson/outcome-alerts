@@ -41,7 +41,7 @@ vi.mock("ws", () => {
   return { default: FakeWebSocket };
 });
 
-import { HYPERLIQUID_HEARTBEAT_INTERVAL_MS, HYPERLIQUID_MAX_SUBSCRIPTIONS, HyperliquidStream } from "./hyperliquid";
+import { HYPERLIQUID_BOOTSTRAP_PAIRS_PER_SECOND, HYPERLIQUID_HEARTBEAT_INTERVAL_MS, HYPERLIQUID_MAX_SUBSCRIPTIONS, HyperliquidStream } from "./hyperliquid";
 
 describe("Hyperliquid alert price stream", () => {
   beforeEach(() => {
@@ -226,6 +226,94 @@ describe("Hyperliquid alert price stream", () => {
     expect(stream.coverage()).toEqual(expect.objectContaining({
       requested: 2, selected: 2, acknowledged: 0, rejected: 1, pending: 1, disconnected: 0,
     }));
+    stream.stop();
+  });
+
+  it("bootstraps acknowledged YES/NO pairs with current authoritative books", async () => {
+    const onQuote = vi.fn();
+    const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
+    stream.setCoins(["#14880", "#14881"]);
+    stream.setCoinPairs([["#14880", "#14881"]]);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    for (const coin of ["#14880", "#14881"]) socket.emit("message", JSON.stringify({
+      channel: "subscriptionResponse",
+      data: { status: "ok", subscription: { type: "bbo", coin } },
+    }));
+    vi.advanceTimersByTime(1_000);
+
+    const posts = socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post");
+    expect(posts).toHaveLength(2);
+    expect(posts.map((value) => value.request.payload.coin)).toEqual(["#14880", "#14881"]);
+    for (const post of posts) socket.emit("message", JSON.stringify({
+      channel: "post",
+      data: {
+        id: post.id,
+        response: { type: "info", payload: { type: "l2Book", data: {
+          coin: post.request.payload.coin,
+          time: 1_800_000_000_000,
+          levels: post.request.payload.coin.endsWith("0")
+            ? [[{ px: "0.16684", sz: "10" }], [{ px: "0.16685", sz: "11" }]]
+            : [[{ px: "0.83315", sz: "12" }], [{ px: "0.83316", sz: "13" }]],
+        } } },
+      },
+    }));
+
+    await vi.waitFor(() => expect(onQuote).toHaveBeenCalledTimes(2));
+    expect(onQuote).toHaveBeenNthCalledWith(1, {
+      coin: "#14880", observedAt: 1_800_000_000_000, bestBid: 0.16684, bestAsk: 0.16685,
+    });
+    expect(onQuote).toHaveBeenNthCalledWith(2, {
+      coin: "#14881", observedAt: 1_800_000_000_000, bestBid: 0.83315, bestAsk: 0.83316,
+    });
+    stream.stop();
+  });
+
+  it("throttles bootstrap posts below the aggregate client-message ceiling", () => {
+    const stream = new HyperliquidStream("wss://example.test/ws", vi.fn());
+    const pairs = Array.from({ length: 10 }, (_, market) => [`#${market}0`, `#${market}1`] as const);
+    const coins = pairs.flat();
+    stream.setCoins(coins);
+    stream.setCoinPairs(pairs);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    for (const coin of coins) socket.emit("message", JSON.stringify({
+      channel: "subscriptionResponse", data: { status: "ok", subscription: { type: "bbo", coin } },
+    }));
+    vi.advanceTimersByTime(1_000);
+    expect(socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post"))
+      .toHaveLength(HYPERLIQUID_BOOTSTRAP_PAIRS_PER_SECOND * 2);
+    vi.advanceTimersByTime(1_000);
+    expect(socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post"))
+      .toHaveLength(HYPERLIQUID_BOOTSTRAP_PAIRS_PER_SECOND * 4);
+    vi.advanceTimersByTime(1_000);
+    expect(socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post"))
+      .toHaveLength(20);
+    stream.stop();
+  });
+
+  it("retries a rejected bootstrap pair without accepting a synthetic quote", () => {
+    const onQuote = vi.fn();
+    const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
+    stream.setCoins(["#14880", "#14881"]);
+    stream.setCoinPairs([["#14880", "#14881"]]);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    for (const coin of ["#14880", "#14881"]) socket.emit("message", JSON.stringify({
+      channel: "subscriptionResponse", data: { status: "ok", subscription: { type: "bbo", coin } },
+    }));
+    vi.advanceTimersByTime(1_000);
+    const firstPosts = socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post");
+    socket.emit("message", JSON.stringify({
+      channel: "post", data: { id: firstPosts[0].id, response: { type: "error", payload: "rate limited" } },
+    }));
+    expect(onQuote).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1_000);
+    expect(socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post"))
+      .toHaveLength(4);
     stream.stop();
   });
 });

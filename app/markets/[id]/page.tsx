@@ -14,6 +14,7 @@ import { describeMarketMovement24h, formatMarketMovement24h } from "@/lib/market
 import { getMarketsPresentationSnapshot } from "@/lib/markets-data";
 import { getMarketHistorySeries } from "@/lib/market-history-data";
 import { DEFAULT_SOCIAL_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
+import { ALERT_DELIVERY_SUSPENDED_MESSAGE } from "@/lib/alert-delivery-status";
 
 export const dynamic = "force-dynamic";
 
@@ -117,12 +118,15 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
           </div> : <div className="history-unavailable" role="status"><p>24h probability history</p><h2>Historical data unavailable</h2><p>Trustworthy 24-hour observations are not available for this market, so no chart is shown.</p></div>}
         </section>
         <div className="lab-outcome-prices" aria-label={`Current probabilities for ${market.name}`}><div><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div><div><span>NO</span><strong>{formatProbability(market.noPrice)}</strong></div></div>
-        <p className="detail-meta">{snapshot.source === "live" ? "Live" : "Last known"} midpoint prices from Hyperliquid. Outcome prices are displayed as implied probabilities.</p>
+        {market.yesPrice != null && market.noPrice != null
+          ? <p className="detail-meta">{snapshot.source === "live" ? "Live" : "Last known"} midpoint prices from Hyperliquid. These probabilities passed the qualification checks.</p>
+          : <p className="notice" role="status">This market is present in the live catalog, but its probability is unavailable because the current observed order books have not passed every qualification check.</p>}
       </div>{viewer
         ? <AlertForm market={market} telegramConnected={Boolean(profile?.telegram_chat_id)} />
         : <aside className="form-panel alert-form-panel" id="alert-configuration">
             <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2>Monitor this market</h2></div>
-            <p className="alert-panel-copy">Sign in to choose a probability crossing and receive the alert through Telegram.</p>
+            <p className="alert-panel-copy">Sign in to save a probability crossing.</p>
+            <div className="notice" role="status">{ALERT_DELIVERY_SUSPENDED_MESSAGE}</div>
             <Link className="btn btn-primary" href={loginHref}>Sign in to create alert</Link>
           </aside>}
       </div>

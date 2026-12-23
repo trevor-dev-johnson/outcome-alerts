@@ -1,6 +1,6 @@
 import { fetchMarketCatalog } from "@/lib/hyperliquid/client";
 import { isMarketMetadataIntegrityError, MarketMetadataIntegrityError } from "@/lib/market-identity";
-import { MAX_BOOK_AGE_MS, qualifyMarketPrice, type BookQuote, type QualifiedMarketPrice } from "@/lib/price-quality";
+import { MAX_BOOK_AGE_MS, MAX_FUTURE_SKEW_MS, qualifyMarketPrice, type BookQuote, type QualifiedMarketPrice } from "@/lib/price-quality";
 import type { Market } from "@/lib/types";
 
 export type QualifiedMarketUpdate = {
@@ -93,6 +93,10 @@ export class QualifiedMarketPipeline {
     return new Set(this.marketIdByCoin.keys());
   }
 
+  coinPairs() {
+    return [...this.markets.values()].map((market) => [market.yesCoin, market.noCoin] as const);
+  }
+
   setMonitoredCoins(coins: Iterable<string>) {
     const next = new Set([...coins].filter((coin) => this.marketIdByCoin.has(coin)));
     for (const coin of this.monitoredCoins) {
@@ -127,6 +131,12 @@ export class QualifiedMarketPipeline {
     if (!marketId || !this.monitoredCoins.has(quote.coin)) return null;
     const market = this.markets.get(marketId);
     if (!market) return null;
+    const receivedAt = this.now();
+    const ageMs = receivedAt - quote.observedAt;
+    // BBO messages are change events. Validate their source time when they
+    // arrive, then retain the accepted book state only while the subscription
+    // remains acknowledged. setMonitoredCoins clears it on disconnect.
+    if (!Number.isFinite(quote.observedAt) || ageMs < -MAX_FUTURE_SKEW_MS || ageMs > MAX_BOOK_AGE_MS) return null;
     const existing = this.quotes.get(quote.coin);
     if (existing) {
       if (quote.observedAt < existing.observedAt) return null;
@@ -141,7 +151,7 @@ export class QualifiedMarketPipeline {
       }
     }
     this.quotes.set(quote.coin, quote);
-    const price = qualifyMarketPrice(market, this.quotes, this.now());
+    const price = qualifyMarketPrice(market, this.quotes, receivedAt, { maxAgeMs: Number.POSITIVE_INFINITY });
     if (price.quality !== "qualified") return null;
     const previous = this.lastQualifiedAt.get(marketId);
     const continuous = previous != null && price.observedAt >= previous && price.observedAt - previous <= MAX_BOOK_AGE_MS;
@@ -165,7 +175,7 @@ export class QualifiedMarketPipeline {
     const now = this.now();
     const snapshot: Market[] = [];
     for (const market of this.markets.values()) {
-      const price = qualifyMarketPrice(market, this.quotes, now);
+      const price = qualifyMarketPrice(market, this.quotes, now, { maxAgeMs: Number.POSITIVE_INFINITY });
       const continuityStartedAt = this.continuityStartedAt.get(market.id);
       if (price.quality !== "qualified" || continuityStartedAt == null || continuityStartedAt > price.observedAt) {
         snapshot.push({
@@ -190,7 +200,11 @@ export class QualifiedMarketPipeline {
         noPrice: price.noProbability,
         priceQuality: "qualified",
         priceProvenance: price.provenance,
-        priceObservedAt: new Date(price.observedAt).toISOString(),
+        // An acknowledged BBO subscription is an ordered live view: the
+        // absence of a change means the retained BBO is still current. Publish
+        // the snapshot's as-of time, while alert evaluation remains driven only
+        // by genuine source change events.
+        priceObservedAt: new Date(now).toISOString(),
         priceContinuityStartedAt: new Date(continuityStartedAt).toISOString(),
         yesBestBid: price.yesBestBid,
         yesBestAsk: price.yesBestAsk,

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { BellRing, Send, X } from "lucide-react";
 import { createAlert, type AlertFormState } from "@/app/(app)/markets/actions";
 import { formatProbability } from "@/lib/format";
+import { ALERT_DELIVERY_SUSPENDED_MESSAGE } from "@/lib/alert-delivery-status";
 import type { Market } from "@/lib/types";
 
 export type AlertConfiguration = {
@@ -59,7 +60,8 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
   };
   return <aside className="form-panel alert-form-panel" id="alert-configuration" aria-labelledby="alert-configuration-title">
     <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2 id="alert-configuration-title">Monitor this market</h2></div>
-    <p className="alert-panel-copy">Get notified when your target probability is reached.</p>
+    <p className="alert-panel-copy">Save a probability threshold for this market.</p>
+    <div className="notice" role="status">{ALERT_DELIVERY_SUSPENDED_MESSAGE}</div>
     <form action={action} aria-busy={pending}>
       <input type="hidden" name="marketId" value={market.id} />
       <fieldset className="field alert-fieldset"><legend className="field-label">Outcome</legend><div className="alert-outcome-options">
@@ -72,7 +74,7 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
         {(["above", "below"] as const).map((value) => <label key={value}><input type="radio" name="operator" value={value} checked={operator === value} onChange={() => setOperator(value)} /><span>{value === "above" ? "Above" : "Below"}</span></label>)}
       </div></fieldset>
       <div className="field"><label htmlFor="threshold">Target probability</label><div className="threshold-wrap"><input id="threshold" name="threshold" type="number" inputMode="decimal" min="0.1" max="99.9" step="0.1" value={threshold} onChange={(event) => setThreshold(event.target.value)} required aria-invalid={threshold.length > 0 && !thresholdValid} aria-describedby={`threshold-help${state.error ? " alert-form-message" : ""}`} /><span aria-hidden="true">%</span></div><p className="alert-threshold-help" id="threshold-help">{thresholdMessage}</p></div>
-      {!telegramConnected && <div className="notice">Telegram isn’t connected. You can create the alert now, but connect Telegram in Settings to receive it.</div>}
+      {!telegramConnected && <div className="notice">Telegram isn’t connected. You may connect it in Settings, but notifications remain suspended.</div>}
       {state.error && <p className="message danger" id="alert-form-message" role="alert">{state.error}</p>}
       {state.needsAuth && <Link className="btn btn-quiet" href={`/login?next=${encodeURIComponent(`/markets/${market.id}`)}`}>Sign in to continue</Link>}
       {state.success && <p className="message" role="status">{state.success}</p>}
@@ -83,7 +85,7 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
         <span className="telegram-icon"><Send size={19} aria-hidden="true" /></span>
         <p className="eyebrow">One step left</p>
         <h2 id="telegram-prompt-title">Where should we send it?</h2>
-        <p id="telegram-prompt-description">Your alert is saved. Connect Telegram now so oddsUp can notify you when this probability crosses your threshold.</p>
+        <p id="telegram-prompt-description">Your alert is saved. You may connect Telegram now, but notifications remain suspended until delivery is re-enabled.</p>
         <div className="modal-actions">
           <Link href="/settings?connect=telegram" className="btn btn-primary"><Send size={14} aria-hidden="true" /> Connect Telegram</Link>
           <button className="btn btn-quiet" type="button" onClick={dismissTelegramPrompt}>Not now</button>

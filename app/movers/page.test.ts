@@ -21,6 +21,7 @@ vi.mock("@/components/product-shell", () => ({ ProductShell: mocks.productShell 
 vi.mock("@/components/movers-refresh", () => ({ MoversRefresh: () => null }));
 
 import MoversPage from "./page";
+import { calculateMovers } from "@/lib/movers";
 
 const snapshot = {
   state: "live",
@@ -62,6 +63,8 @@ describe("Movers public navigation", () => {
     const html = renderToStaticMarkup(page);
 
     expect(html).toContain('data-authenticated="false"');
+    expect(html).toContain("1 collecting a 5-minute baseline");
+    expect(html).not.toContain("collecting 5m history");
   });
 
   it("passes only an authentication boolean to the navigation", async () => {
@@ -100,6 +103,44 @@ describe("Movers public navigation", () => {
     expect(html).toContain("51.0%");
     expect(html).toContain("62.0%");
     expect(html).toContain("Live");
+  });
+
+  it("displays a five-minute movement calculated from the actual five-minute baseline", async () => {
+    const identityKey = `hip4:42:${"a".repeat(64)}`;
+    const currentObservedAt = "2026-10-02T12:00:00.000Z";
+    const continuityStartedAt = "2026-10-02T11:50:00.000Z";
+    const calculated = calculateMovers({
+      markets: [{
+        id: "42", identityKey, name: mover.marketName, category: "Sports", venue: "out",
+        yesCoin: "#420", noCoin: "#421", yesPrice: 0.62, noPrice: 0.38,
+        priceContinuityStartedAt: continuityStartedAt,
+      }],
+      observations: [{
+        market_id: "42", market_identity_key: identityKey,
+        bucket_at: "2026-10-02T11:55:00.000Z",
+        observed_at: "2026-10-02T11:55:00.000Z",
+        ingested_at: "2026-10-02T11:55:05.000Z",
+        continuity_started_at: continuityStartedAt,
+        yes_probability: 0.51,
+      }],
+      currentObservedAt,
+      window: "5m",
+      now: Date.parse(currentObservedAt),
+    });
+    expect(Date.parse(calculated[0].currentObservedAt) - Date.parse(calculated[0].historicalObservedAt))
+      .toBe(5 * 60_000);
+    mocks.getViewer.mockResolvedValue(null);
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot,
+      movers: calculated,
+      insufficientHistoryCount: 0,
+    });
+
+    const html = renderToStaticMarkup(await MoversPage({ searchParams: Promise.resolve({ window: "5m" }) }));
+    expect(html).toContain("51.0%");
+    expect(html).toContain("62.0%");
+    expect(html).toContain("+11.0 pp");
+    expect(html).toContain("5-minute YES probability change +11.0 percentage points");
   });
 
   it("renders signed downward movement and an explicit UTC observation time", async () => {

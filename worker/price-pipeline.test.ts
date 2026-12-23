@@ -84,6 +84,25 @@ describe("qualified market pipeline", () => {
     expect(pipeline.qualifiedMarkets()).toEqual([]);
   });
 
+  it("retains an unchanged qualified BBO while its live subscription remains acknowledged", async () => {
+    let now = NOW;
+    const pipeline = new QualifiedMarketPipeline(async () => catalog, () => now);
+    await refreshAndMonitor(pipeline);
+    pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.39, bestAsk: 0.41 });
+    pipeline.updateQuote({ coin: "#530531", observedAt: now, bestBid: 0.59, bestAsk: 0.61 });
+
+    now += 60_000;
+    expect(pipeline.qualifiedMarkets()).toEqual([expect.objectContaining({
+      yesPrice: 0.4,
+      noPrice: 0.6,
+      priceObservedAt: new Date(now).toISOString(),
+      priceProvenance: "hyperliquid-bbo-dual",
+    })]);
+
+    pipeline.setMonitoredCoins([]);
+    expect(pipeline.qualifiedMarkets()).toEqual([]);
+  });
+
   it("drops quotes for markets removed from the authoritative catalog", async () => {
     let current = catalog;
     let now = NOW;
@@ -190,6 +209,22 @@ describe("qualified market pipeline", () => {
       priceObservedAt: new Date(NOW + 3_000).toISOString(),
       priceContinuityStartedAt: new Date(NOW).toISOString(),
     }));
+  });
+
+  it("does not let a delayed bootstrap response overwrite a newer stream quote", async () => {
+    let now = NOW + 2_000;
+    const pipeline = new QualifiedMarketPipeline(async () => catalog, () => now);
+    await refreshAndMonitor(pipeline);
+    expect(pipeline.updateQuote({
+      coin: "#530530", observedAt: NOW + 2_000, bestBid: 0.69, bestAsk: 0.71,
+    })?.price.yesProbability).toBeCloseTo(0.70);
+
+    now += 1_000;
+    expect(pipeline.updateQuote({
+      coin: "#530530", observedAt: NOW + 1_000, bestBid: 0.39, bestAsk: 0.41,
+    })).toBeNull();
+    expect(pipeline.qualifiedMarkets()[0].yesPrice).toBeCloseTo(0.70);
+    expect(pipeline.qualifiedMarkets()[0].noPrice).toBeCloseTo(0.30);
   });
 
   it("ignores exact duplicates and treats equal-timestamp conflicts as a continuity break", async () => {

@@ -60,12 +60,13 @@ function finiteProbability(value: number | null) {
 function qualifySide(
   quote: BookQuote | undefined,
   now: number,
+  maxAgeMs: number,
 ): QualifiedSide | Exclude<PriceQualityReason, "qualified" | "inconsistent-sides"> {
   if (!quote) return "missing";
   if (!Number.isFinite(quote.observedAt)) return "malformed";
   const ageMs = now - quote.observedAt;
   if (ageMs < -MAX_FUTURE_SKEW_MS) return "future";
-  if (ageMs > MAX_BOOK_AGE_MS) return "stale";
+  if (ageMs > maxAgeMs) return "stale";
   if (quote.bestBid == null || quote.bestAsk == null) return "one-sided";
   if (!finiteProbability(quote.bestBid) || !finiteProbability(quote.bestAsk)) return "malformed";
   if (quote.bestBid > quote.bestAsk) return "crossed";
@@ -102,13 +103,15 @@ export function qualifyMarketPrice(
   market: Pick<Market, "yesCoin" | "noCoin">,
   quotes: ReadonlyMap<string, BookQuote>,
   now = Date.now(),
+  options: { maxAgeMs?: number } = {},
 ): MarketPriceQuality {
   if (!market.yesCoin || !market.noCoin || market.yesCoin === market.noCoin) {
     return { quality: "unqualified", reason: "malformed" };
   }
 
-  const yes = qualifySide(quotes.get(market.yesCoin), now);
-  const no = qualifySide(quotes.get(market.noCoin), now);
+  const maxAgeMs = options.maxAgeMs ?? MAX_BOOK_AGE_MS;
+  const yes = qualifySide(quotes.get(market.yesCoin), now, maxAgeMs);
+  const no = qualifySide(quotes.get(market.noCoin), now, maxAgeMs);
   const qualifiedYes = isQualifiedSide(yes);
   const qualifiedNo = isQualifiedSide(no);
 
