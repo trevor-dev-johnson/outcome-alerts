@@ -60,7 +60,8 @@ describe("qualified market pipeline", () => {
     now += 1_000;
     expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.21, bestAsk: 0.23 })?.continuous).toBe(true);
     now += 16_000;
-    expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.50, bestAsk: 0.52 })?.continuous).toBe(false);
+    expect(pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.50, bestAsk: 0.52 }))
+      .toEqual(expect.objectContaining({ continuous: false, alertContinuityBreak: "source-observation-gap" }));
   });
 
   it("starts a new continuity segment after a worker restart", async () => {
@@ -105,7 +106,9 @@ describe("qualified market pipeline", () => {
     expect(pipeline.qualifiedMarkets()).toEqual([]);
     pipeline.setMonitoredCoins([catalog[0].yesCoin, catalog[0].noCoin]);
     const resumed = pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.39, bestAsk: 0.41 });
-    expect(resumed?.continuous).toBe(false);
+    expect(resumed).toEqual(expect.objectContaining({
+      continuous: false, alertContinuityBreak: "new-qualified-segment",
+    }));
     expect(resumed?.market.priceContinuityStartedAt).toBe(new Date(now).toISOString());
   });
 
@@ -141,9 +144,10 @@ describe("qualified market pipeline", () => {
       current = [{ ...catalog[0], name: "Renamed market" }];
       await refreshAndMonitor(pipeline);
       const midpoint = 0.4 + seconds / 10_000;
-      yes(midpoint - 0.01, midpoint + 0.01);
+      const first = yes(midpoint - 0.01, midpoint + 0.01);
       const paired = no(1 - midpoint - 0.01, 1 - midpoint + 0.01);
-      expect(paired?.continuous).toBe(false);
+      expect(first?.alertContinuityBreak).toBe("source-observation-gap");
+      expect(paired?.alertContinuityBreak).toBe("waiting-for-post-gap-books");
       expect(paired?.historyContinuityStarted).toBe(false);
       await recorder.record();
       expect(published[0].continuity_started_at).toBe(baseline.continuity_started_at);

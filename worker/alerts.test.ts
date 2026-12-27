@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Alert } from "@/lib/types";
 import { AlertEvaluator } from "./alerts";
 import type { AlertDeliveryConfig } from "./config";
+import { QualifiedMarketPipeline } from "./price-pipeline";
 
 type QueryResult<T> = { data: T; error: unknown };
 type Claim = { claimId: string; armGeneration: number; chatId: string; crossingPrice: number; completed: boolean };
@@ -254,6 +255,68 @@ describe("AlertEvaluator canary isolation", () => {
   } as const;
   const otherUserId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
   const target = () => alert({ id: delivery.alertId, user_id: delivery.userId });
+
+  it.each([
+    { mode: "continuous feed", feedGap: false },
+    { mode: "genuine feed gap", feedGap: true },
+  ])("replays a quiet NO book moving YES above 23.7% with a $mode", async ({ feedGap }) => {
+    const selected = { ...target(), threshold: 0.237 };
+    const database = new FakeSupabase([selected]);
+    const start = Date.parse("2026-12-27T19:41:00Z");
+    let now = start;
+    const { evaluator, sendMessage } = setup(database, { delivery, now: () => now });
+    const pipeline = new QualifiedMarketPipeline(async () => [{
+      id: selected.market_id,
+      identityKey: selected.market_identity_key!,
+      name: selected.market_name,
+      yesCoin: "#10",
+      noCoin: "#11",
+      yesPrice: null,
+      noPrice: null,
+    }], () => now);
+    pipeline.setMonitoredCoins(await pipeline.refreshCatalog());
+    await evaluator.refresh();
+
+    async function book(coin: string, seconds: number, midpoint: number) {
+      now = start + seconds * 1_000;
+      const update = pipeline.updateQuote({
+        coin, observedAt: now, bestBid: midpoint - 0.001, bestAsk: midpoint + 0.001,
+      });
+      if (!update) throw new Error("Expected a qualified L2 update");
+      await evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, {
+        alertContinuityBreak: update.alertContinuityBreak, marketIdentityKey: update.market.identityKey,
+      });
+      return update;
+    }
+
+    await book("#10", 0, 0.235);
+    await book("#11", 0, 0.765);
+    if (!feedGap) {
+      await book("#10", 5, 0.236);
+      await book("#10", 10, 0.236);
+      await book("#10", 15, 0.236);
+    }
+    const prior = await book("#10", 20, 0.236);
+    const crossing = await book("#11", 21, 0.76);
+    expect(prior.price.yesProbability).toBeLessThan(0.237);
+    expect(crossing.price.observedAt - prior.price.observedAt).toBe(20_000);
+    expect(crossing.price.yesProbability).toBeCloseTo(0.238);
+    expect(crossing.continuous).toBe(!feedGap);
+    expect(crossing.alertContinuityBreak).toBe(feedGap ? "waiting-for-post-gap-books" : null);
+    await book("#11", 22, 0.76);
+
+    expect(sendMessage).toHaveBeenCalledTimes(feedGap ? 0 : 1);
+    expect(database.completeCalls).toBe(feedGap ? 0 : 1);
+    if (feedGap) {
+      expect(console.info).toHaveBeenCalledWith("alert_crossing_rejected", { reason: "waiting-for-post-gap-books" });
+      await book("#11", 23, 0.765);
+      await book("#11", 24, 0.76);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      expect(database.completeCalls).toBe(1);
+    } else {
+      expect(console.info).not.toHaveBeenCalledWith("alert_crossing_rejected", expect.anything());
+    }
+  });
 
   it("delivers once on a continuous crossing to the selected alert and never touches other alerts", async () => {
     const unrelated = [

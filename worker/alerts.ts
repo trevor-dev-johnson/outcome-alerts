@@ -7,6 +7,7 @@ import { defaultSupabaseRetryOptions, type RetryOptions, withRetry } from "./ret
 import { classifyTelegramSendFailure, sendAlert } from "./telegram";
 import { privacySafeError } from "./logging";
 import type { AlertDeliveryConfig } from "./config";
+import type { AlertContinuityBreak } from "./price-pipeline";
 
 const BASELINE_CHECKPOINT_MS = 5 * 60_000;
 const BASELINE_RETRY_COOLDOWN_MS = 30_000;
@@ -152,17 +153,19 @@ export class AlertEvaluator {
       .map(coinFor).filter((coin): coin is string => Boolean(coin)));
   }
 
-  async onPrice(coin: string, currentPrice: number, options: { allowCrossing?: boolean; marketIdentityKey?: string } = {}) {
+  async onPrice(coin: string, currentPrice: number, options: {
+    allowCrossing?: boolean;
+    alertContinuityBreak?: AlertContinuityBreak | null;
+    marketIdentityKey?: string;
+  } = {}) {
     if (this.shuttingDown || this.delivery.mode === "suspended") return;
     const marketIdentityKey = options.marketIdentityKey ?? this.marketIdentityForCoin(coin);
     if (!marketIdentityKey) return;
     const matching = [...this.alerts.values()].filter((alert) =>
       this.canEvaluate(alert) && alert.market_identity_key === marketIdentityKey && coinFor(alert) === coin);
-    if (options.allowCrossing === false) {
-      for (const alert of matching) alert.last_observed_price = null;
-    }
     const operation = Promise.allSettled(
-      matching.map((alert) => this.evaluateOne(alert, currentPrice)),
+      matching.map((alert) => this.evaluateOne(alert, currentPrice,
+        options.alertContinuityBreak ?? (options.allowCrossing === false ? "continuity-break" : null))),
     ).then(() => undefined);
     this.inFlight.add(operation);
     try { await operation; }
@@ -177,17 +180,29 @@ export class AlertEvaluator {
     await Promise.allSettled([...this.inFlight]);
   }
 
-  private async evaluateOne(alert: Alert, currentPrice: number) {
+  private async evaluateOne(
+    alert: Alert,
+    currentPrice: number,
+    continuityBreak: AlertContinuityBreak | "continuity-break" | null,
+  ) {
     if (this.shuttingDown || !this.canEvaluate(alert)) return;
     const previousPrice = alert.last_observed_price;
     const crossed = didCrossThreshold({ operator: alert.operator, previousPrice, currentPrice, threshold: alert.threshold });
 
-    if (crossed) {
+    if (continuityBreak && crossed) {
+      console.info("alert_crossing_rejected", { reason: continuityBreak });
+    } else if (previousPrice == null && isAtOrPastThreshold(alert, currentPrice)) {
+      console.info("alert_crossing_rejected", { reason: continuityBreak ?? "fresh-baseline-required" });
+    }
+
+    if (crossed && !continuityBreak) {
       const claimId = this.createClaimId();
       let phase: "claim" | "telegram" | "completion" = "claim";
       try {
+        let canaryTargetChanged = false;
         const chatId = await this.request("alert_delivery_claim", async () => {
           if (this.delivery.mode === "canary" && !await this.canaryTargetIsCurrent(alert)) {
+            canaryTargetChanged = true;
             return { data: null, error: null };
           }
           return this.supabase.rpc("claim_alert_delivery_with_worker_lease", {
@@ -206,13 +221,13 @@ export class AlertEvaluator {
           if (this.delivery.mode === "canary") {
             try {
               if (!await this.canaryTargetIsCurrent(alert)) {
-                console.warn("alert_canary_send_blocked");
+                console.warn("alert_canary_send_blocked", { reason: "canary-target-no-longer-eligible" });
                 return;
               }
             } catch (error) {
               // Retain the claim and never retry Telegram if authorization
               // cannot be re-established after the claim.
-              console.warn("alert_canary_send_blocked", { error: privacySafeError(error) });
+              console.warn("alert_canary_send_blocked", { reason: "canary-target-check-failed", error: privacySafeError(error) });
               return;
             }
           }
@@ -232,6 +247,9 @@ export class AlertEvaluator {
           console.info("alert_triggered");
           return;
         }
+        console.info("alert_crossing_rejected", {
+          reason: canaryTargetChanged ? "canary-target-no-longer-eligible" : "claim-not-granted",
+        });
       } catch (error) {
         this.alerts.delete(alert.id);
         const telegramFailure = phase === "telegram"

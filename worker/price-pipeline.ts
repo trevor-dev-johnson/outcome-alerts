@@ -7,7 +7,20 @@ export type QualifiedMarketUpdate = {
   market: Market;
   price: QualifiedMarketPrice;
   continuous: boolean;
+  alertContinuityBreak: AlertContinuityBreak | null;
   historyContinuityStarted: boolean;
+};
+
+export type AlertContinuityBreak =
+  | "new-qualified-segment"
+  | "source-time-regressed"
+  | "source-observation-gap"
+  | "waiting-for-post-gap-books";
+
+type AlertContinuity = {
+  oldestSourceAt: number;
+  latestSourceAt: number;
+  postGapSourceFloor: number | null;
 };
 
 export const MARKET_CATALOG_REFRESH_MS = 60_000;
@@ -18,7 +31,7 @@ export class QualifiedMarketPipeline {
   private marketIdByCoin = new Map<string, string>();
   private quotes = new Map<string, BookQuote>();
   private monitoredCoins = new Set<string>();
-  private lastQualifiedAt = new Map<string, number>();
+  private alertContinuity = new Map<string, AlertContinuity>();
   private continuityStartedAt = new Map<string, number>();
   private lastCatalogRefreshAt: number | null = null;
   private catalogRefreshInFlight: Promise<Set<string>> | null = null;
@@ -67,14 +80,14 @@ export class QualifiedMarketPipeline {
       if (replacement && replacement.identityKey !== previous.identityKey) {
         this.quotes.delete(previous.yesCoin);
         this.quotes.delete(previous.noCoin);
-        this.lastQualifiedAt.delete(id);
+        this.alertContinuity.delete(id);
         this.continuityStartedAt.delete(id);
       }
     }
     this.markets = markets;
     this.marketIdByCoin = marketIdByCoin;
     for (const coin of this.quotes.keys()) if (!marketIdByCoin.has(coin)) this.quotes.delete(coin);
-    for (const marketId of this.lastQualifiedAt.keys()) if (!markets.has(marketId)) this.lastQualifiedAt.delete(marketId);
+    for (const marketId of this.alertContinuity.keys()) if (!markets.has(marketId)) this.alertContinuity.delete(marketId);
     for (const marketId of this.continuityStartedAt.keys()) if (!markets.has(marketId)) this.continuityStartedAt.delete(marketId);
     this.lastCatalogRefreshAt = refreshedAt;
     return this.coins();
@@ -85,7 +98,7 @@ export class QualifiedMarketPipeline {
     this.marketIdByCoin.clear();
     this.quotes.clear();
     this.monitoredCoins.clear();
-    this.lastQualifiedAt.clear();
+    this.alertContinuity.clear();
     this.continuityStartedAt.clear();
     this.lastCatalogRefreshAt = refreshedAt;
   }
@@ -105,7 +118,7 @@ export class QualifiedMarketPipeline {
       this.quotes.delete(coin);
       const marketId = this.marketIdByCoin.get(coin);
       if (marketId) {
-        this.lastQualifiedAt.delete(marketId);
+        this.alertContinuity.delete(marketId);
         this.continuityStartedAt.delete(marketId);
       }
     }
@@ -145,7 +158,7 @@ export class QualifiedMarketPipeline {
         // Conflicting observations at one source timestamp are ambiguous. Drop
         // the side and force the next accepted quote to establish new continuity.
         this.quotes.delete(quote.coin);
-        this.lastQualifiedAt.delete(marketId);
+        this.alertContinuity.delete(marketId);
         this.continuityStartedAt.delete(marketId);
         return null;
       }
@@ -153,16 +166,34 @@ export class QualifiedMarketPipeline {
     this.quotes.set(quote.coin, quote);
     const price = qualifyMarketPrice(market, this.quotes, receivedAt, { maxAgeMs: Number.POSITIVE_INFINITY });
     if (price.quality !== "qualified") {
-      this.lastQualifiedAt.delete(marketId);
+      this.alertContinuity.delete(marketId);
       this.continuityStartedAt.delete(marketId);
       return null;
     }
-    const previous = this.lastQualifiedAt.get(marketId);
-    const continuous = previous != null && price.observedAt >= previous && price.observedAt - previous <= MAX_BOOK_AGE_MS;
-    this.lastQualifiedAt.set(marketId, price.observedAt);
-    // The oldest side's source timestamp fences alert evaluation. It can jump
-    // when a quiet side changes even though the monitored book stayed qualified.
-    // History follows the qualified book state and starts when it is first seen.
+    const previous = this.alertContinuity.get(marketId);
+    const oldestSourceAt = price.observedAt;
+    const latestSourceAt = Math.max(
+      this.quotes.get(market.yesCoin)?.observedAt ?? oldestSourceAt,
+      this.quotes.get(market.noCoin)?.observedAt ?? oldestSourceAt,
+    );
+    let postGapSourceFloor = previous?.postGapSourceFloor ?? null;
+    let alertContinuityBreak: AlertContinuityBreak | null = null;
+    if (!previous) {
+      alertContinuityBreak = "new-qualified-segment";
+    } else if (oldestSourceAt < previous.oldestSourceAt || latestSourceAt < previous.latestSourceAt) {
+      alertContinuityBreak = "source-time-regressed";
+    } else if (latestSourceAt - previous.latestSourceAt > MAX_BOOK_AGE_MS) {
+      // The latest contributing source time detects a gap in updates to the
+      // market. The oldest time can jump when a quiet companion catches up.
+      alertContinuityBreak = "source-observation-gap";
+      postGapSourceFloor = latestSourceAt;
+    } else if (postGapSourceFloor != null) {
+      // A quote paired with a pre-gap book cannot establish a crossing.
+      // The update that refreshes the last pre-gap book only seeds a baseline.
+      alertContinuityBreak = "waiting-for-post-gap-books";
+    }
+    if (postGapSourceFloor != null && oldestSourceAt >= postGapSourceFloor) postGapSourceFloor = null;
+    this.alertContinuity.set(marketId, { oldestSourceAt, latestSourceAt, postGapSourceFloor });
     const previousHistoryStart = this.continuityStartedAt.get(marketId);
     const historyStart = previousHistoryStart ?? receivedAt;
     if (previousHistoryStart == null) this.continuityStartedAt.set(marketId, historyStart);
@@ -172,7 +203,8 @@ export class QualifiedMarketPipeline {
         priceContinuityStartedAt: new Date(historyStart).toISOString(),
       },
       price,
-      continuous,
+      continuous: alertContinuityBreak == null,
+      alertContinuityBreak,
       historyContinuityStarted: previousHistoryStart == null,
     };
   }

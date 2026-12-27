@@ -59,9 +59,10 @@ async function main() {
     if (!update) { health.recordRejectedObservation(); return; }
     health.recordQualifiedObservation();
     if (update.historyContinuityStarted) health.recordContinuityReset();
+    const alertOptions = { alertContinuityBreak: update.alertContinuityBreak, marketIdentityKey: update.market.identityKey };
     await Promise.all([
-      evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, { allowCrossing: update.continuous, marketIdentityKey: update.market.identityKey }),
-      evaluator.onPrice(update.market.noCoin, update.price.noProbability, { allowCrossing: update.continuous, marketIdentityKey: update.market.identityKey }),
+      evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, alertOptions),
+      evaluator.onPrice(update.market.noCoin, update.price.noProbability, alertOptions),
     ]);
   }, (status) => health.recordUpstreamAvailability(
     status === "connected" ? "available" : status === "stopped" ? "stopped" : "unavailable",
