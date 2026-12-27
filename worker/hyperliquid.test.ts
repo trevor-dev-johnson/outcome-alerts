@@ -42,6 +42,8 @@ vi.mock("ws", () => {
 });
 
 import { HYPERLIQUID_BOOTSTRAP_PAIRS_PER_SECOND, HYPERLIQUID_HEARTBEAT_INTERVAL_MS, HYPERLIQUID_MAX_SUBSCRIPTIONS, HyperliquidStream } from "./hyperliquid";
+import { QualifiedMarketPipeline } from "./price-pipeline";
+import { MarketHistoryRecorder } from "./history";
 
 describe("Hyperliquid alert price stream", () => {
   beforeEach(() => {
@@ -57,7 +59,7 @@ describe("Hyperliquid alert price stream", () => {
     vi.useRealTimers();
   });
 
-  it("forwards timestamped two-sided BBO observations without midpoint fallbacks", () => {
+  it("forwards timestamped top levels from two-sided L2 observations without midpoint fallbacks", () => {
     const onQuote = vi.fn();
     const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
     stream.setCoins(["#1010"]);
@@ -66,15 +68,15 @@ describe("Hyperliquid alert price stream", () => {
     const socket = websocketState.instances[0];
     socket.emit("open");
     socket.emit("message", JSON.stringify({
-      channel: "bbo",
-      data: { coin: "#1010", time: 1_800_000_000_000, bbo: [{ px: "0.60", sz: "10" }, { px: "0.62", sz: "11" }] },
+      channel: "l2Book",
+      data: { coin: "#1010", time: 1_800_000_000_000, levels: [[{ px: "0.60", sz: "10" }], [{ px: "0.62", sz: "11" }]] },
     }));
 
     expect(onQuote).toHaveBeenCalledOnce();
     expect(onQuote).toHaveBeenCalledWith({ coin: "#1010", observedAt: 1_800_000_000_000, bestBid: 0.6, bestAsk: 0.62 });
     expect(socket.sent).toContain(JSON.stringify({
       method: "subscribe",
-      subscription: { type: "bbo", coin: "#1010" },
+      subscription: { type: "l2Book", coin: "#1010" },
     }));
 
     stream.stop();
@@ -113,8 +115,8 @@ describe("Hyperliquid alert price stream", () => {
     const firstSocket = websocketState.instances[0];
     firstSocket.emit("open");
     expect(firstSocket.sent).toEqual([
-      JSON.stringify({ method: "subscribe", subscription: { type: "bbo", coin: "#1010" } }),
-      JSON.stringify({ method: "subscribe", subscription: { type: "bbo", coin: "#1011" } }),
+      JSON.stringify({ method: "subscribe", subscription: { type: "l2Book", coin: "#1010" } }),
+      JSON.stringify({ method: "subscribe", subscription: { type: "l2Book", coin: "#1011" } }),
     ]);
 
     firstSocket.emit("close", 1006);
@@ -126,8 +128,8 @@ describe("Hyperliquid alert price stream", () => {
     secondSocket.emit("open");
     expect(vi.getTimerCount()).toBe(1);
     expect(secondSocket.sent).toEqual([
-      JSON.stringify({ method: "subscribe", subscription: { type: "bbo", coin: "#1010" } }),
-      JSON.stringify({ method: "subscribe", subscription: { type: "bbo", coin: "#1011" } }),
+      JSON.stringify({ method: "subscribe", subscription: { type: "l2Book", coin: "#1010" } }),
+      JSON.stringify({ method: "subscribe", subscription: { type: "l2Book", coin: "#1011" } }),
     ]);
 
     vi.advanceTimersByTime(HYPERLIQUID_HEARTBEAT_INTERVAL_MS);
@@ -135,8 +137,8 @@ describe("Hyperliquid alert price stream", () => {
     expect(secondSocket.sent.filter((message) => message === JSON.stringify({ method: "ping" }))).toHaveLength(1);
 
     secondSocket.emit("message", JSON.stringify({
-      channel: "bbo",
-      data: { coin: "#1010", time: 1_800_000_000_000, bbo: [{ px: "0.61", sz: "3" }, { px: "0.63", sz: "4" }] },
+      channel: "l2Book",
+      data: { coin: "#1010", time: 1_800_000_000_000, levels: [[{ px: "0.61", sz: "3" }], [{ px: "0.63", sz: "4" }]] },
     }));
     expect(onQuote).toHaveBeenCalledOnce();
     expect(onQuote).toHaveBeenCalledWith({ coin: "#1010", observedAt: 1_800_000_000_000, bestBid: 0.61, bestAsk: 0.63 });
@@ -145,7 +147,7 @@ describe("Hyperliquid alert price stream", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("preserves one-sided books as unknown levels and ignores legacy asset contexts", () => {
+  it("preserves one-sided L2 books and ignores BBO and legacy asset contexts", () => {
     const onQuote = vi.fn();
     const stream = new HyperliquidStream("wss://example.test/ws", onQuote);
     stream.setCoins(["#1010"]);
@@ -154,11 +156,60 @@ describe("Hyperliquid alert price stream", () => {
     socket.emit("open");
     socket.emit("message", JSON.stringify({ channel: "activeAssetCtx", data: { coin: "#1010", ctx: { midPx: "0.50" } } }));
     socket.emit("message", JSON.stringify({
-      channel: "bbo",
-      data: { coin: "#1010", time: 1_800_000_000_000, bbo: [{ px: "0.01", sz: "0" }, null] },
+      channel: "bbo", data: { coin: "#1010", time: 1_800_000_000_001, bbo: [{ px: "0.3811", sz: "50" }, null] },
+    }));
+    socket.emit("message", JSON.stringify({
+      channel: "l2Book",
+      data: { coin: "#1010", time: 1_800_000_000_000, levels: [[{ px: "0.01", sz: "0" }], []] },
     }));
     expect(onQuote).toHaveBeenCalledOnce();
     expect(onQuote).toHaveBeenCalledWith({ coin: "#1010", observedAt: 1_800_000_000_000, bestBid: null, bestAsk: null });
+    stream.stop();
+  });
+
+  it("publishes the genuine two-sided outcome book and rejects an invalid L2 companion", async () => {
+    const time = 1_798_336_167_906;
+    let now = time;
+    const yesCoin = "#812140";
+    const noCoin = "#812141";
+    const pipeline = new QualifiedMarketPipeline(async () => [{
+      id: "81214", identityKey: `hip4:81214:${"a".repeat(64)}`,
+      name: "Orlando Magic vs. Toronto Raptors", yesCoin, noCoin, yesPrice: null, noPrice: null,
+    }], () => now);
+    const stream = new HyperliquidStream("wss://example.test/ws", quote => {
+      pipeline.updateQuote(quote);
+    }, undefined, coverage => pipeline.setMonitoredCoins(coverage.acknowledgedCoins));
+    stream.setCoins(await pipeline.refreshCatalog());
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    const send = (channel: string, data: object) => socket.emit("message", JSON.stringify({ channel, data }));
+    const levels = (bid: string, ask?: string) => [
+      [{ px: bid, sz: "50" }],
+      ask ? [{ px: ask, sz: "6" }] : [],
+    ];
+    send("l2Book", { coin: yesCoin, time, levels: levels("0.53", "0.5416") });
+    send("l2Book", { coin: noCoin, time, levels: levels("0.4584", "0.47") });
+    send("bbo", { coin: yesCoin, time, bbo: [{ px: "0.53", sz: "98" }, null] });
+
+    const publishCurrentSnapshot = vi.fn(async () => {});
+    const recorder = new MarketHistoryRecorder({
+      publishCurrentSnapshot, insertBucket: async () => {}, deleteBefore: async () => {},
+    }, async () => pipeline.snapshotMarkets(), { now: () => now });
+    await recorder.record();
+    expect(publishCurrentSnapshot).toHaveBeenLastCalledWith(expect.any(String), [
+      expect.objectContaining({
+        quality_status: "qualified", provenance: "hyperliquid-bbo-dual",
+        yes_probability: expect.closeTo(0.5358, 6), yes_best_ask: 0.5416, no_best_ask: 0.47,
+      }),
+    ]);
+
+    now += 2;
+    send("l2Book", { coin: noCoin, time: now, levels: levels("0.4584") });
+    await recorder.record();
+    expect(publishCurrentSnapshot).toHaveBeenLastCalledWith(expect.any(String), [
+      expect.objectContaining({ quality_status: "unavailable", yes_probability: null }),
+    ]);
     stream.stop();
   });
 
@@ -175,7 +226,7 @@ describe("Hyperliquid alert price stream", () => {
     const socket = websocketState.instances[0];
     socket.emit("open");
     for (const time of [1, 2, 3]) socket.emit("message", JSON.stringify({
-      channel: "bbo", data: { coin: "#1010", time, bbo: [{ px: "0.4", sz: "1" }, { px: "0.5", sz: "1" }] },
+      channel: "l2Book", data: { coin: "#1010", time, levels: [[{ px: "0.4", sz: "1" }], [{ px: "0.5", sz: "1" }]] },
     }));
     expect(onQuote).toHaveBeenCalledTimes(1);
     release();
@@ -204,7 +255,7 @@ describe("Hyperliquid alert price stream", () => {
     expect(stream.coverage()).toEqual(expect.objectContaining({ pending: 1_000, disconnected: 0 }));
     for (const coin of coins.slice(0, 1_000)) socket.emit("message", JSON.stringify({
       channel: "subscriptionResponse",
-      data: { status: "ok", subscription: { type: "bbo", coin } },
+      data: { status: "ok", subscription: { type: "l2Book", coin } },
     }));
     expect(stream.coverage()).toEqual(expect.objectContaining({ acknowledged: 1_000, pending: 0, rejected: 800 }));
     socket.emit("close", 1006);
@@ -221,7 +272,7 @@ describe("Hyperliquid alert price stream", () => {
     socket.emit("open");
     socket.emit("message", JSON.stringify({
       channel: "subscriptionResponse",
-      data: { status: "error", subscription: { type: "bbo", coin: "#1011" } },
+      data: { status: "error", subscription: { type: "l2Book", coin: "#1011" } },
     }));
     expect(stream.coverage()).toEqual(expect.objectContaining({
       requested: 2, selected: 2, acknowledged: 0, rejected: 1, pending: 1, disconnected: 0,
@@ -239,7 +290,7 @@ describe("Hyperliquid alert price stream", () => {
     socket.emit("open");
     for (const coin of ["#14880", "#14881"]) socket.emit("message", JSON.stringify({
       channel: "subscriptionResponse",
-      data: { status: "ok", subscription: { type: "bbo", coin } },
+      data: { status: "ok", subscription: { type: "l2Book", coin } },
     }));
     vi.advanceTimersByTime(1_000);
 
@@ -280,7 +331,7 @@ describe("Hyperliquid alert price stream", () => {
     const socket = websocketState.instances[0];
     socket.emit("open");
     for (const coin of coins) socket.emit("message", JSON.stringify({
-      channel: "subscriptionResponse", data: { status: "ok", subscription: { type: "bbo", coin } },
+      channel: "subscriptionResponse", data: { status: "ok", subscription: { type: "l2Book", coin } },
     }));
     vi.advanceTimersByTime(1_000);
     expect(socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post"))
@@ -303,7 +354,7 @@ describe("Hyperliquid alert price stream", () => {
     const socket = websocketState.instances[0];
     socket.emit("open");
     for (const coin of ["#14880", "#14881"]) socket.emit("message", JSON.stringify({
-      channel: "subscriptionResponse", data: { status: "ok", subscription: { type: "bbo", coin } },
+      channel: "subscriptionResponse", data: { status: "ok", subscription: { type: "l2Book", coin } },
     }));
     vi.advanceTimersByTime(1_000);
     const firstPosts = socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post");

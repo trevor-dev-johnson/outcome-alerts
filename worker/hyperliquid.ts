@@ -26,6 +26,7 @@ export const HYPERLIQUID_WORKER_CONNECTIONS = 1;
 // aggregate info-request budget as well as its 2,000 client-message limit.
 export const HYPERLIQUID_BOOTSTRAP_PAIRS_PER_SECOND = 4;
 export const HYPERLIQUID_BOOTSTRAP_MAX_ATTEMPTS = 3;
+const BOOK_SUBSCRIPTION = "l2Book";
 
 export class HyperliquidStream {
   private socket: WebSocket | null = null;
@@ -249,7 +250,7 @@ export class HyperliquidStream {
 
   private send(method: "subscribe" | "unsubscribe", coin: string) {
     if (this.socket?.readyState !== WebSocket.OPEN) return;
-    this.socket.send(JSON.stringify({ method, subscription: { type: "bbo", coin } }));
+    this.socket.send(JSON.stringify({ method, subscription: { type: BOOK_SUBSCRIPTION, coin } }));
   }
 
   private handleMessage(raw: string) {
@@ -262,7 +263,7 @@ export class HyperliquidStream {
           subscription?: { type?: string; coin?: string };
           coin?: string;
           time?: number;
-          bbo?: Array<{ px?: string; sz?: string } | null>;
+          levels?: Array<Array<{ px?: string; sz?: string }>>;
         };
       };
       if (message.channel === "pong") {
@@ -271,7 +272,8 @@ export class HyperliquidStream {
       }
       if (message.channel === "subscriptionResponse") {
         const coin = message.data?.subscription?.coin;
-        if (message.data?.subscription?.type !== "bbo" || !coin || !this.coins.has(coin)) return;
+        if (message.data?.subscription?.type !== BOOK_SUBSCRIPTION || message.data.method === "unsubscribe"
+          || !coin || !this.coins.has(coin)) return;
         this.pendingCoins.delete(coin);
         if (message.data.status && message.data.status !== "ok") {
           this.acknowledgedCoins.delete(coin);
@@ -310,18 +312,23 @@ export class HyperliquidStream {
         });
         return;
       }
-      if (message.channel !== "bbo" || !message.data?.coin) return;
+      if (message.channel !== BOOK_SUBSCRIPTION || !message.data?.coin) return;
       if (!this.coins.has(message.data.coin)) return;
-      this.pendingCoins.delete(message.data.coin);
-      this.rejectedCoins.delete(message.data.coin);
-      this.acknowledgedCoins.add(message.data.coin);
-      this.reportCoverage();
-      const [bid, ask] = message.data.bbo ?? [];
+      if (!this.acknowledgedCoins.has(message.data.coin)) {
+        this.pendingCoins.delete(message.data.coin);
+        this.rejectedCoins.delete(message.data.coin);
+        this.acknowledgedCoins.add(message.data.coin);
+        this.reportCoverage();
+        this.queueBootstrapPairs();
+      }
+      // The outcome BBO channel can omit levels present in the L2 feed.
+      // Use the actual top level from each L2 side and preserve missing levels.
+      const levels = message.data.levels;
       this.enqueueQuote({
         coin: message.data.coin,
         observedAt: Number(message.data.time),
-        bestBid: this.parseLevel(bid),
-        bestAsk: this.parseLevel(ask),
+        bestBid: this.parseLevel(levels?.[0]?.[0]),
+        bestAsk: this.parseLevel(levels?.[1]?.[0]),
       });
     } catch (error) { console.warn("hyperliquid_message_invalid", { error: privacySafeError(error) }); }
   }

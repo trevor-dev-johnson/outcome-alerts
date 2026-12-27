@@ -133,9 +133,8 @@ export class QualifiedMarketPipeline {
     if (!market) return null;
     const receivedAt = this.now();
     const ageMs = receivedAt - quote.observedAt;
-    // BBO messages are change events. Validate their source time when they
-    // arrive, then retain the accepted book state only while the subscription
-    // remains acknowledged. setMonitoredCoins clears it on disconnect.
+    // Validate the venue's source time on arrival. Retain accepted top-of-book
+    // state only while its subscription is acknowledged; disconnect clears it.
     if (!Number.isFinite(quote.observedAt) || ageMs < -MAX_FUTURE_SKEW_MS || ageMs > MAX_BOOK_AGE_MS) return null;
     const existing = this.quotes.get(quote.coin);
     if (existing) {
@@ -200,10 +199,8 @@ export class QualifiedMarketPipeline {
         noPrice: price.noProbability,
         priceQuality: "qualified",
         priceProvenance: price.provenance,
-        // An acknowledged BBO subscription is an ordered live view: the
-        // absence of a change means the retained BBO is still current. Publish
-        // the snapshot's as-of time, while alert evaluation remains driven only
-        // by genuine source change events.
+        // Publish the snapshot's as-of time for the acknowledged book state.
+        // Alert evaluation still uses the venue's observation timestamps.
         priceObservedAt: new Date(now).toISOString(),
         priceContinuityStartedAt: new Date(continuityStartedAt).toISOString(),
         yesBestBid: price.yesBestBid,
