@@ -60,7 +60,7 @@ async function main() {
     const update = prices.updateQuote(quote);
     if (!update) { health.recordRejectedObservation(); return; }
     health.recordQualifiedObservation();
-    if (!update.continuous) health.recordContinuityReset();
+    if (update.historyContinuityStarted) health.recordContinuityReset();
     await Promise.all([
       evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, { allowCrossing: update.continuous, marketIdentityKey: update.market.identityKey }),
       evaluator.onPrice(update.market.noCoin, update.price.noProbability, { allowCrossing: update.continuous, marketIdentityKey: update.market.identityKey }),

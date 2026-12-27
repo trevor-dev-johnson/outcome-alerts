@@ -7,6 +7,7 @@ export type QualifiedMarketUpdate = {
   market: Market;
   price: QualifiedMarketPrice;
   continuous: boolean;
+  historyContinuityStarted: boolean;
 };
 
 export const MARKET_CATALOG_REFRESH_MS = 60_000;
@@ -151,18 +152,28 @@ export class QualifiedMarketPipeline {
     }
     this.quotes.set(quote.coin, quote);
     const price = qualifyMarketPrice(market, this.quotes, receivedAt, { maxAgeMs: Number.POSITIVE_INFINITY });
-    if (price.quality !== "qualified") return null;
+    if (price.quality !== "qualified") {
+      this.lastQualifiedAt.delete(marketId);
+      this.continuityStartedAt.delete(marketId);
+      return null;
+    }
     const previous = this.lastQualifiedAt.get(marketId);
     const continuous = previous != null && price.observedAt >= previous && price.observedAt - previous <= MAX_BOOK_AGE_MS;
-    if (!continuous) this.continuityStartedAt.set(marketId, price.observedAt);
     this.lastQualifiedAt.set(marketId, price.observedAt);
+    // The oldest side's source timestamp fences alert evaluation. It can jump
+    // when a quiet side changes even though the monitored book stayed qualified.
+    // History follows the qualified book state and starts when it is first seen.
+    const previousHistoryStart = this.continuityStartedAt.get(marketId);
+    const historyStart = previousHistoryStart ?? receivedAt;
+    if (previousHistoryStart == null) this.continuityStartedAt.set(marketId, historyStart);
     return {
       market: {
         ...market,
-        priceContinuityStartedAt: new Date(this.continuityStartedAt.get(marketId)!).toISOString(),
+        priceContinuityStartedAt: new Date(historyStart).toISOString(),
       },
       price,
       continuous,
+      historyContinuityStarted: previousHistoryStart == null,
     };
   }
 
@@ -176,7 +187,7 @@ export class QualifiedMarketPipeline {
     for (const market of this.markets.values()) {
       const price = qualifyMarketPrice(market, this.quotes, now, { maxAgeMs: Number.POSITIVE_INFINITY });
       const continuityStartedAt = this.continuityStartedAt.get(market.id);
-      if (price.quality !== "qualified" || continuityStartedAt == null || continuityStartedAt > price.observedAt) {
+      if (price.quality !== "qualified" || continuityStartedAt == null || continuityStartedAt > now) {
         snapshot.push({
           ...market,
           yesPrice: null,

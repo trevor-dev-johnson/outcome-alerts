@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Market } from "@/lib/types";
 import { didCrossThreshold } from "@/lib/alerts/evaluate";
+import { calculateMovers } from "@/lib/movers";
+import { MarketHistoryRecorder, type CurrentMarketSnapshotRow, type MarketHistoryRow } from "./history";
 import { MARKET_CATALOG_REFRESH_MS, QualifiedMarketPipeline } from "./price-pipeline";
 
 const NOW = Date.parse("2026-12-06T14:26:00.000Z");
@@ -101,6 +103,77 @@ describe("qualified market pipeline", () => {
 
     pipeline.setMonitoredCoins([]);
     expect(pipeline.qualifiedMarkets()).toEqual([]);
+    pipeline.setMonitoredCoins([catalog[0].yesCoin, catalog[0].noCoin]);
+    const resumed = pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.39, bestAsk: 0.41 });
+    expect(resumed?.continuous).toBe(false);
+    expect(resumed?.market.priceContinuityStartedAt).toBe(new Date(now).toISOString());
+  });
+
+  it("publishes a five-minute mover after sparse qualified updates and harmless metadata refreshes", async () => {
+    let now = NOW;
+    let current = catalog;
+    const pipeline = new QualifiedMarketPipeline(async () => current, () => now);
+    await refreshAndMonitor(pipeline);
+    const history = new Map<string, MarketHistoryRow>();
+    let published: CurrentMarketSnapshotRow[] = [];
+    const recorder = new MarketHistoryRecorder({
+      async insertBucket(rows) {
+        for (const row of rows) {
+          const key = `${row.market_id}:${row.bucket_at}`;
+          if (!history.has(key)) history.set(key, row);
+        }
+      },
+      async publishCurrentSnapshot(_time, rows) { published = rows; },
+      async deleteBefore() {},
+    }, async () => pipeline.snapshotMarkets(), { now: () => now });
+    const yes = (bestBid: number, bestAsk: number) =>
+      pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid, bestAsk });
+    const no = (bestBid: number, bestAsk: number) =>
+      pipeline.updateQuote({ coin: "#530531", observedAt: now, bestBid, bestAsk });
+
+    yes(0.39, 0.41);
+    no(0.59, 0.61);
+    await recorder.record();
+    const baseline = [...history.values()][0];
+
+    for (let seconds = 30; seconds <= 300; seconds += 30) {
+      now = NOW + seconds * 1_000;
+      current = [{ ...catalog[0], name: "Renamed market" }];
+      await refreshAndMonitor(pipeline);
+      const midpoint = 0.4 + seconds / 10_000;
+      yes(midpoint - 0.01, midpoint + 0.01);
+      const paired = no(1 - midpoint - 0.01, 1 - midpoint + 0.01);
+      expect(paired?.continuous).toBe(false);
+      expect(paired?.historyContinuityStarted).toBe(false);
+      await recorder.record();
+      expect(published[0].continuity_started_at).toBe(baseline.continuity_started_at);
+    }
+    const currentObservedAt = new Date(now).toISOString();
+    expect(calculateMovers({
+      markets: pipeline.qualifiedMarkets(), observations: [baseline],
+      currentObservedAt, window: "5m", now,
+    })).toEqual([expect.objectContaining({
+      marketName: "Renamed market",
+      historicalObservedAt: new Date(NOW).toISOString(),
+      currentObservedAt,
+      deltaPoints: 3,
+    })]);
+  });
+
+  it("breaks history continuity when an observed companion book becomes unqualified", async () => {
+    let now = NOW;
+    const pipeline = new QualifiedMarketPipeline(async () => catalog, () => now);
+    await refreshAndMonitor(pipeline);
+    pipeline.updateQuote({ coin: "#530530", observedAt: now, bestBid: 0.39, bestAsk: 0.41 });
+    pipeline.updateQuote({ coin: "#530531", observedAt: now, bestBid: 0.59, bestAsk: 0.61 });
+    now += 1_000;
+    expect(pipeline.updateQuote({ coin: "#530531", observedAt: now, bestBid: 0.59, bestAsk: null })).toBeNull();
+    expect(pipeline.qualifiedMarkets()).toEqual([]);
+    now += 1_000;
+    const recovered = pipeline.updateQuote({ coin: "#530531", observedAt: now, bestBid: 0.58, bestAsk: 0.61 });
+    expect(recovered?.continuous).toBe(false);
+    expect(recovered?.historyContinuityStarted).toBe(true);
+    expect(pipeline.qualifiedMarkets()[0].priceContinuityStartedAt).toBe(new Date(now).toISOString());
   });
 
   it("drops quotes for markets removed from the authoritative catalog", async () => {
