@@ -6,6 +6,7 @@ import type { Alert } from "@/lib/types";
 import { defaultSupabaseRetryOptions, type RetryOptions, withRetry } from "./retry";
 import { classifyTelegramSendFailure, sendAlert } from "./telegram";
 import { privacySafeError } from "./logging";
+import type { AlertDeliveryConfig } from "./config";
 
 const BASELINE_CHECKPOINT_MS = 5 * 60_000;
 const BASELINE_RETRY_COOLDOWN_MS = 30_000;
@@ -16,7 +17,7 @@ interface AlertEvaluatorOptions {
   baselineRetryCooldownMs?: number;
   now?: () => number;
   createClaimId?: () => string;
-  deliveryEnabled?: () => boolean;
+  delivery?: AlertDeliveryConfig;
   requireFreshBaseline?: boolean;
   onDeliveryAttempt?: () => void;
   marketIdentityForCoin?: (coin: string) => string | null;
@@ -42,7 +43,7 @@ export class AlertEvaluator {
   private readonly baselineRetryCooldownMs: number;
   private readonly now: () => number;
   private readonly createClaimId: () => string;
-  private readonly deliveryEnabled: () => boolean;
+  private readonly delivery: AlertDeliveryConfig;
   private readonly requireFreshBaseline: boolean;
   private readonly onDeliveryAttempt: () => void;
   private readonly marketIdentityForCoin: (coin: string) => string | null;
@@ -58,8 +59,8 @@ export class AlertEvaluator {
     this.baselineRetryCooldownMs = options.baselineRetryCooldownMs ?? BASELINE_RETRY_COOLDOWN_MS;
     this.now = options.now ?? Date.now;
     this.createClaimId = options.createClaimId ?? randomUUID;
-    this.deliveryEnabled = options.deliveryEnabled ?? (() => true);
-    this.requireFreshBaseline = options.requireFreshBaseline ?? false;
+    this.delivery = options.delivery ? { ...options.delivery } : { mode: "suspended" };
+    this.requireFreshBaseline = this.delivery.mode === "canary" || options.requireFreshBaseline === true;
     this.onDeliveryAttempt = options.onDeliveryAttempt ?? (() => undefined);
     this.marketIdentityForCoin = options.marketIdentityForCoin ?? (() => null);
     this.workerLeaseHolderId = options.workerLeaseHolderId ?? null;
@@ -79,11 +80,39 @@ export class AlertEvaluator {
     });
   }
 
-  async refresh() {
-    const data = await this.request("alerts_refresh", () =>
-      this.supabase.from("alerts").select("*").eq("status", "active"),
+  private canEvaluate(alert: Alert) {
+    if (this.delivery.mode === "active") return true;
+    // Re-arming clears the old claim. The canary is limited to one initial arm
+    // even if the selected alert is edited, re-armed, or the worker restarts.
+    return this.delivery.mode === "canary"
+      && alert.user_id === this.delivery.userId && alert.id === this.delivery.alertId
+      && alert.arm_generation === 1 && Boolean(alert.market_identity_key);
+  }
+
+  private async canaryTargetIsCurrent(alert: Alert) {
+    if (this.delivery.mode !== "canary") return true;
+    if (!this.canEvaluate(alert) || this.shuttingDown) return false;
+    const { userId, alertId } = this.delivery;
+    const matches = await this.request("alert_canary_target_check", () =>
+      this.supabase.from("alerts").select("id,user_id,status,arm_generation,market_identity_key")
+        .eq("id", alertId).eq("user_id", userId).eq("status", "active")
+        .eq("arm_generation", alert.arm_generation).eq("market_identity_key", alert.market_identity_key),
     );
-    const alerts = (data ?? []) as Alert[];
+    const row = matches?.[0];
+    return !this.shuttingDown && matches?.length === 1
+      && row?.id === alertId && row.user_id === userId && row.status === "active"
+      && row.arm_generation === alert.arm_generation && row.market_identity_key === alert.market_identity_key;
+  }
+
+  async refresh() {
+    if (this.delivery.mode === "suspended") return new Set<string>();
+    const data = await this.request("alerts_refresh", () => {
+      const query = this.supabase.from("alerts").select("*").eq("status", "active");
+      return this.delivery.mode === "canary"
+        ? query.eq("user_id", this.delivery.userId).eq("id", this.delivery.alertId).eq("arm_generation", 1)
+        : query;
+    });
+    const alerts = ((data ?? []) as Alert[]).filter((alert) => this.canEvaluate(alert));
     const alertIds = alerts.map((alert) => alert.id);
     const claimedIds = new Set<string>();
 
@@ -124,11 +153,11 @@ export class AlertEvaluator {
   }
 
   async onPrice(coin: string, currentPrice: number, options: { allowCrossing?: boolean; marketIdentityKey?: string } = {}) {
-    if (this.shuttingDown || !this.deliveryEnabled()) return;
+    if (this.shuttingDown || this.delivery.mode === "suspended") return;
     const marketIdentityKey = options.marketIdentityKey ?? this.marketIdentityForCoin(coin);
     if (!marketIdentityKey) return;
     const matching = [...this.alerts.values()].filter((alert) =>
-      alert.market_identity_key === marketIdentityKey && coinFor(alert) === coin);
+      this.canEvaluate(alert) && alert.market_identity_key === marketIdentityKey && coinFor(alert) === coin);
     if (options.allowCrossing === false) {
       for (const alert of matching) alert.last_observed_price = null;
     }
@@ -149,7 +178,7 @@ export class AlertEvaluator {
   }
 
   private async evaluateOne(alert: Alert, currentPrice: number) {
-    if (this.shuttingDown || !this.deliveryEnabled()) return;
+    if (this.shuttingDown || !this.canEvaluate(alert)) return;
     const previousPrice = alert.last_observed_price;
     const crossed = didCrossThreshold({ operator: alert.operator, previousPrice, currentPrice, threshold: alert.threshold });
 
@@ -157,20 +186,36 @@ export class AlertEvaluator {
       const claimId = this.createClaimId();
       let phase: "claim" | "telegram" | "completion" = "claim";
       try {
-        const chatId = await this.request("alert_delivery_claim", () =>
-          this.supabase.rpc("claim_alert_delivery_with_worker_lease", {
+        const chatId = await this.request("alert_delivery_claim", async () => {
+          if (this.delivery.mode === "canary" && !await this.canaryTargetIsCurrent(alert)) {
+            return { data: null, error: null };
+          }
+          return this.supabase.rpc("claim_alert_delivery_with_worker_lease", {
             p_alert_id: alert.id,
             p_arm_generation: alert.arm_generation,
             p_claim_id: claimId,
             p_current_price: currentPrice,
             p_market_identity_key: alert.market_identity_key,
             p_holder_id: this.workerLeaseHolderId,
-          }),
-        );
+          });
+        });
 
         if (chatId != null) {
           this.alerts.delete(alert.id);
           console.info("alert_delivery_claimed");
+          if (this.delivery.mode === "canary") {
+            try {
+              if (!await this.canaryTargetIsCurrent(alert)) {
+                console.warn("alert_canary_send_blocked");
+                return;
+              }
+            } catch (error) {
+              // Retain the claim and never retry Telegram if authorization
+              // cannot be re-established after the claim.
+              console.warn("alert_canary_send_blocked", { error: privacySafeError(error) });
+              return;
+            }
+          }
           phase = "telegram";
           this.onDeliveryAttempt();
           await sendAlert(this.bot, String(chatId), alert, currentPrice);
@@ -229,6 +274,7 @@ export class AlertEvaluator {
     }
 
     try {
+      if (this.delivery.mode === "canary" && !await this.canaryTargetIsCurrent(alert)) return;
       const updated = await this.request("alert_baseline_update", () =>
         this.supabase.rpc("checkpoint_alert_baseline_with_worker_lease", {
           p_alert_id: alert.id,

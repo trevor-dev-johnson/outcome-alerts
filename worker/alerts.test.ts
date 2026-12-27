@@ -3,6 +3,7 @@ import type { Bot } from "grammy";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Alert } from "@/lib/types";
 import { AlertEvaluator } from "./alerts";
+import type { AlertDeliveryConfig } from "./config";
 
 type QueryResult<T> = { data: T; error: unknown };
 type Claim = { claimId: string; armGeneration: number; chatId: string; crossingPrice: number; completed: boolean };
@@ -22,9 +23,8 @@ class FakeQuery implements PromiseLike<QueryResult<unknown>> {
 
   private async execute(): Promise<QueryResult<unknown>> {
     if (this.table === "alerts" && this.action === "select") {
-      const alerts = this.database.alerts.filter((alert) =>
-        [...this.filters].every(([column, value]) => alert[column as keyof Alert] === value),
-      );
+      const alerts = this.database.alerts.filter((alert) => this.database.ignoreAlertReadFilters
+        || [...this.filters].every(([column, value]) => alert[column as keyof Alert] === value));
       return { data: alerts.map((alert) => ({ ...alert })), error: null };
     }
 
@@ -60,6 +60,7 @@ class FakeQuery implements PromiseLike<QueryResult<unknown>> {
 }
 
 class FakeSupabase {
+  ignoreAlertReadFilters = false;
   readonly claims = new Map<string, Claim>();
   claimCalls = 0;
   completeCalls = 0;
@@ -203,7 +204,7 @@ function setup(database: FakeSupabase, options: {
   now?: () => number;
   maxAttempts?: number;
   sendMessage?: () => Promise<unknown>;
-  deliveryEnabled?: () => boolean;
+  delivery?: AlertDeliveryConfig;
   requireFreshBaseline?: boolean;
   onDeliveryAttempt?: () => void;
 } = {}) {
@@ -216,7 +217,7 @@ function setup(database: FakeSupabase, options: {
       now: options.now,
       createClaimId: () => `claim-${++claimNumber}`,
       marketIdentityForCoin: () => `hip4:1:${"a".repeat(64)}`,
-      deliveryEnabled: options.deliveryEnabled,
+      delivery: options.delivery ?? { mode: "active" },
       requireFreshBaseline: options.requireFreshBaseline,
       onDeliveryAttempt: options.onDeliveryAttempt,
       workerLeaseHolderId: "11111111-1111-4111-8111-111111111111",
@@ -245,6 +246,107 @@ beforeEach(() => {
 
 afterEach(() => vi.restoreAllMocks());
 
+describe("AlertEvaluator canary isolation", () => {
+  const delivery = {
+    mode: "canary",
+    userId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    alertId: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+  } as const;
+  const otherUserId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const target = () => alert({ id: delivery.alertId, user_id: delivery.userId });
+
+  it("delivers once on a continuous crossing to the selected alert and never touches other alerts", async () => {
+    const unrelated = [
+      alert({ id: "same-owner-other-alert", user_id: delivery.userId }),
+      alert({ id: "other-owner", user_id: otherUserId }),
+    ];
+    const original = unrelated.map((row) => ({ ...row }));
+    const selected = target();
+    const database = new FakeSupabase([selected, ...unrelated]);
+    const { evaluator, sendMessage } = setup(database, { delivery });
+    // Defense in depth if the read returns more rows than requested.
+    database.ignoreAlertReadFilters = true;
+    expect(await evaluator.refresh()).toEqual(new Set(["#10"]));
+    database.ignoreAlertReadFilters = false;
+
+    await evaluator.onPrice("#10", 0.55);
+    await evaluator.onPrice("#10", 0.45);
+    await evaluator.onPrice("#10", 0.55, { allowCrossing: false });
+    expect(database.claimCalls).toBe(0);
+    expect(sendMessage).not.toHaveBeenCalled();
+
+    await evaluator.onPrice("#10", 0.45);
+    await Promise.all([evaluator.onPrice("#10", 0.55), evaluator.onPrice("#10", 0.6)]);
+
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(database.completeCalls).toBe(1);
+    expect([...database.claims.keys()]).toEqual([delivery.alertId]);
+    expect(selected.status).toBe("triggered");
+    expect(unrelated).toEqual(original);
+
+    const restarted = setup(database, { delivery });
+    database.rearmAlert(delivery.alertId);
+    expect(await restarted.evaluator.refresh()).toEqual(new Set());
+    const claimCalls = database.claimCalls;
+    await restarted.evaluator.onPrice("#10", 0.45);
+    await restarted.evaluator.onPrice("#10", 0.55);
+    expect(database.claimCalls).toBe(claimCalls);
+    expect(restarted.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("cannot load a matching alert ID owned by another account", async () => {
+    const selected = { ...target(), user_id: otherUserId };
+    const database = new FakeSupabase([selected]);
+    database.ignoreAlertReadFilters = true;
+    const { evaluator, sendMessage } = setup(database, { delivery });
+    expect(await evaluator.refresh()).toEqual(new Set());
+    await evaluator.onPrice("#10", 0.45);
+    await evaluator.onPrice("#10", 0.55);
+    expect(database.baselineUpdateCalls).toBe(0);
+    expect(database.claimCalls).toBe(0);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("checks the current owner before claiming or checkpointing an in-memory alert", async () => {
+    const selected = target();
+    const database = new FakeSupabase([selected]);
+    const { evaluator, sendMessage } = setup(database, { delivery });
+    await evaluator.refresh();
+    await evaluator.onPrice("#10", 0.45);
+    const checkpointCalls = database.baselineUpdateCalls;
+
+    selected.user_id = otherUserId;
+    await evaluator.onPrice("#10", 0.55);
+
+    expect(database.baselineUpdateCalls).toBe(checkpointCalls);
+    expect(database.claimCalls).toBe(0);
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it.each(["owner changed", "shutdown"] as const)("retains a claim without sending if %s before Telegram", async (event) => {
+    const selected = target();
+    const database = new FakeSupabase([selected]);
+    const gate = deferred();
+    database.claimResponseGate = gate.promise;
+    const onDeliveryAttempt = vi.fn();
+    const { evaluator, sendMessage } = setup(database, { delivery, onDeliveryAttempt });
+    await evaluator.refresh();
+    await evaluator.onPrice("#10", 0.45);
+
+    const crossing = evaluator.onPrice("#10", 0.55);
+    await vi.waitFor(() => expect(database.claims.has(delivery.alertId)).toBe(true));
+    if (event === "owner changed") selected.user_id = otherUserId;
+    else evaluator.beginShutdown();
+    gate.resolve();
+    await crossing;
+
+    expect(database.claims.get(delivery.alertId)?.completed).toBe(false);
+    expect(database.completeCalls).toBe(0);
+    expect(onDeliveryAttempt).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+});
+
 describe("AlertEvaluator delivery claims", () => {
   it("ignores legacy alerts and observations for a different recurring-market identity", async () => {
     const database = new FakeSupabase([
@@ -266,7 +368,7 @@ describe("AlertEvaluator delivery claims", () => {
     const database = new FakeSupabase([alert()]);
     const onDeliveryAttempt = vi.fn();
     const { evaluator, sendMessage } = setup(database, {
-      deliveryEnabled: () => false,
+      delivery: { mode: "suspended" },
       onDeliveryAttempt,
     });
     await evaluator.refresh();

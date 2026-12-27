@@ -2,24 +2,40 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_ALERT_SYNC_INTERVAL_MS,
   DEFAULT_WORKER_SHUTDOWN_TIMEOUT_MS,
-  getAlertDeliveryMode,
+  getAlertDeliveryConfig,
   getAlertSyncInterval,
   getRadarDeliveryConfig,
   getWorkerShutdownTimeout,
 } from "./config";
 
 describe("alert delivery mode", () => {
+  const userId = "11111111-1111-4111-8111-111111111111";
+  const alertId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
   it("fails closed when missing or malformed", () => {
-    expect(getAlertDeliveryMode(undefined)).toBe("suspended");
-    expect(getAlertDeliveryMode("")).toBe("suspended");
-    expect(getAlertDeliveryMode("ACTIVE")).toBe("suspended");
-    expect(getAlertDeliveryMode(" active ")).toBe("suspended");
-    expect(getAlertDeliveryMode("unexpected")).toBe("suspended");
+    for (const mode of [undefined, "", "ACTIVE", " active ", "unexpected"]) {
+      expect(getAlertDeliveryConfig(mode, "", "")).toEqual({ mode: "suspended" });
+    }
   });
 
   it("requires the exact active value", () => {
-    expect(getAlertDeliveryMode("active")).toBe("active");
-    expect(getAlertDeliveryMode("suspended")).toBe("suspended");
+    expect(getAlertDeliveryConfig("active", "", "")).toEqual({ mode: "active" });
+    expect(getAlertDeliveryConfig("suspended", userId, alertId)).toEqual({ mode: "suspended" });
+  });
+
+  it("requires exactly one valid UUID for the canary owner and selected alert", () => {
+    expect(getAlertDeliveryConfig("canary", userId, alertId.toUpperCase()))
+      .toEqual({ mode: "canary", userId, alertId });
+    for (const invalid of ["", " ", "not-a-uuid", "00000000-0000-0000-0000-000000000000", `${alertId},${alertId}`]) {
+      expect(getAlertDeliveryConfig("canary", invalid, alertId)).toEqual({ mode: "suspended" });
+      expect(getAlertDeliveryConfig("canary", userId, invalid)).toEqual({ mode: "suspended" });
+    }
+  });
+
+  it("does not fall through to global delivery while canary settings are present", () => {
+    expect(getAlertDeliveryConfig("active", userId, alertId)).toEqual({ mode: "suspended" });
+    expect(getAlertDeliveryConfig("active", "", alertId)).toEqual({ mode: "suspended" });
+    expect(getAlertDeliveryConfig("active", userId, "")).toEqual({ mode: "suspended" });
   });
 });
 

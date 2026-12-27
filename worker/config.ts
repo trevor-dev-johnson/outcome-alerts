@@ -4,7 +4,12 @@ export const MAX_ALERT_SYNC_INTERVAL_MS = 300_000;
 export const DEFAULT_WORKER_SHUTDOWN_TIMEOUT_MS = 20_000;
 export const MAX_WORKER_SHUTDOWN_TIMEOUT_MS = 120_000;
 
-export type AlertDeliveryMode = "suspended" | "active";
+export type AlertDeliveryConfig =
+  | { mode: "suspended" }
+  | { mode: "active" }
+  | { mode: "canary"; userId: string; alertId: string };
+
+export type AlertDeliveryMode = AlertDeliveryConfig["mode"];
 
 export type RadarDeliveryConfig =
   | { enabled: false; mode: "disabled" }
@@ -13,8 +18,16 @@ export type RadarDeliveryConfig =
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-export function getAlertDeliveryMode(value = process.env.ALERT_DELIVERY_MODE): AlertDeliveryMode {
-  return value === "active" ? "active" : "suspended";
+export function getAlertDeliveryConfig(
+  mode = process.env.ALERT_DELIVERY_MODE,
+  userId = process.env.ALERT_CANARY_USER_ID,
+  alertId = process.env.ALERT_CANARY_ALERT_ID,
+): AlertDeliveryConfig {
+  if (mode === "canary" && userId && alertId && UUID_PATTERN.test(userId) && UUID_PATTERN.test(alertId)) {
+    return { mode: "canary", userId: userId.toLowerCase(), alertId: alertId.toLowerCase() };
+  }
+  if (mode === "active" && !userId && !alertId) return { mode: "active" };
+  return { mode: "suspended" };
 }
 
 export function getAlertSyncInterval(value = process.env.ALERT_SYNC_INTERVAL_MS) {

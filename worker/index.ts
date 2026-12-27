@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { requireServerEnv } from "@/lib/env";
 import { AlertEvaluator } from "./alerts";
-import { getAlertDeliveryMode, getAlertSyncInterval, getRadarDeliveryConfig, getWorkerShutdownTimeout } from "./config";
+import { getAlertDeliveryConfig, getAlertSyncInterval, getRadarDeliveryConfig, getWorkerShutdownTimeout } from "./config";
 import { getSourceCommit, WorkerHealthReporter } from "./health";
 import { HyperliquidStream } from "./hyperliquid";
 import { MarketHistoryRecorder, createSupabaseMarketHistoryStore } from "./history";
@@ -19,17 +19,15 @@ const QUALIFIED_SNAPSHOT_INTERVAL_MS = 30_000;
 
 async function main() {
   const supabase = createClient(requireServerEnv("NEXT_PUBLIC_SUPABASE_URL"), requireServerEnv("SUPABASE_SERVICE_ROLE_KEY"), { auth:{ persistSession:false, autoRefreshToken:false } });
-  const configuredMode = getAlertDeliveryMode();
+  const delivery = getAlertDeliveryConfig();
   const schemaCompatibility = await checkWorkerSchemaCompatibility(supabase);
-  const deliveryMode = configuredMode === "active" && schemaCompatibility === "compatible"
-    ? "active"
-    : "suspended";
+  const deliveryMode = schemaCompatibility === "compatible" ? delivery.mode : "suspended";
   const health = new WorkerHealthReporter(getSourceCommit(), deliveryMode, schemaCompatibility);
   if (schemaCompatibility !== "compatible") throw new Error("worker_schema_incompatible");
   const lease = createSupabaseWorkerLease(supabase);
   const bot = createTelegramBot(requireServerEnv("TELEGRAM_BOT_TOKEN"), supabase, lease.holderId);
   const evaluator = new AlertEvaluator(supabase, bot, {
-    deliveryEnabled: () => deliveryMode === "active",
+    delivery,
     requireFreshBaseline: true,
     onDeliveryAttempt: () => health.recordDeliveryAttempt(),
     workerLeaseHolderId: lease.holderId,

@@ -58,16 +58,17 @@ export class WorkerRuntime {
     this.options.health.recordWorkerLease("active");
     this.options.health.start();
     this.leaseTimer = setInterval(() => { void this.renewLease(); }, this.options.leaseHeartbeatMs);
+    const alertDeliveryEnabled = this.options.deliveryMode !== "suspended";
     const startup: Promise<void>[] = [];
-    if (this.options.deliveryMode === "active") startup.push(this.syncAlerts());
+    if (alertDeliveryEnabled) startup.push(this.syncAlerts());
     if (this.options.historyEnabled) startup.push(this.syncMarketHistory());
     await Promise.all(startup);
     if (!this.acceptingWork) return;
 
-    if (this.options.deliveryMode === "active" || this.options.historyEnabled) {
+    if (alertDeliveryEnabled || this.options.historyEnabled) {
       this.stream.start();
     }
-    if (this.options.deliveryMode === "active") {
+    if (alertDeliveryEnabled) {
       this.alertTimer = setInterval(() => { void this.syncAlerts(); }, this.options.alertSyncIntervalMs);
     }
     if (this.options.historyEnabled) {

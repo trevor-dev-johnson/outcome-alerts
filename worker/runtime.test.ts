@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkerRuntime } from "./runtime";
+import type { AlertDeliveryMode } from "./config";
 
 function deferred<T = void>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -26,6 +27,7 @@ function harness(options: {
   drain?: () => Promise<void>;
   radar?: { run: () => Promise<void>; stop: () => void };
   botStart?: () => Promise<void>;
+  deliveryMode?: AlertDeliveryMode;
 } = {}) {
   const polling = deferred<void>();
   const evaluator = {
@@ -52,7 +54,7 @@ function harness(options: {
     alertSyncIntervalMs: 30_000,
     historyIntervalMs: 300_000,
     shutdownTimeoutMs: 20_000,
-    deliveryMode: "active",
+    deliveryMode: options.deliveryMode ?? "active",
     historyEnabled: true,
     health,
     lease,
@@ -76,6 +78,18 @@ afterEach(() => {
 });
 
 describe("WorkerRuntime graceful shutdown", () => {
+  it("starts and refreshes the canary evaluator under the worker lease", async () => {
+    const { runtime, evaluator, stream, lease } = harness({ deliveryMode: "canary" });
+    await runtime.start();
+    expect(lease.acquire).toHaveBeenCalledTimes(1);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(1);
+    expect(stream.start).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(lease.renew).toHaveBeenCalledTimes(1);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(2);
+    await runtime.requestShutdown("SIGTERM");
+  });
+
   it("starts no process surface when another worker holds the lease", async () => {
     const { runtime, stream, bot, health, lease } = harness();
     lease.acquire.mockResolvedValue(false);
