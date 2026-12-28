@@ -26,6 +26,10 @@ type AlertContinuity = {
 export const MARKET_CATALOG_REFRESH_MS = 60_000;
 export const MAX_MARKET_CATALOG_SIZE = 900;
 
+function marketIsOpen(market: Market, now: number) {
+  return market.closesAt == null || Date.parse(market.closesAt) > now;
+}
+
 export class QualifiedMarketPipeline {
   private markets = new Map<string, Market>();
   private marketIdByCoin = new Map<string, string>();
@@ -67,7 +71,8 @@ export class QualifiedMarketPipeline {
     const markets = new Map<string, Market>();
     const marketIdByCoin = new Map<string, string>();
     for (const market of catalog) {
-      if (!market.id || !market.identityKey || !market.yesCoin || !market.noCoin || market.yesCoin === market.noCoin
+      const canonicalId = /^hip4:(0|[1-9]\d*):[a-f0-9]{64}$/.exec(market.identityKey ?? "")?.[1];
+      if (!market.id || canonicalId !== market.id || !market.yesCoin || !market.noCoin || market.yesCoin === market.noCoin
         || markets.has(market.id) || marketIdByCoin.has(market.yesCoin) || marketIdByCoin.has(market.noCoin)) {
         throw new MarketMetadataIntegrityError("Catalog contains unresolved or conflicting identity");
       }
@@ -104,11 +109,14 @@ export class QualifiedMarketPipeline {
   }
 
   coins() {
-    return new Set(this.marketIdByCoin.keys());
+    return new Set(this.coinPairs().flat());
   }
 
   coinPairs() {
-    return [...this.markets.values()].map((market) => [market.yesCoin, market.noCoin] as const);
+    const now = this.now();
+    return [...this.markets.values()]
+      .filter((market) => marketIsOpen(market, now))
+      .map((market) => [market.yesCoin, market.noCoin] as const);
   }
 
   setMonitoredCoins(coins: Iterable<string>) {
@@ -144,8 +152,8 @@ export class QualifiedMarketPipeline {
     const marketId = this.marketIdByCoin.get(quote.coin);
     if (!marketId || !this.monitoredCoins.has(quote.coin)) return null;
     const market = this.markets.get(marketId);
-    if (!market) return null;
     const receivedAt = this.now();
+    if (!market || !marketIsOpen(market, receivedAt)) return null;
     const ageMs = receivedAt - quote.observedAt;
     // Validate the venue's source time on arrival. Retain accepted top-of-book
     // state only while its subscription is acknowledged; disconnect clears it.
@@ -217,6 +225,7 @@ export class QualifiedMarketPipeline {
     const now = this.now();
     const snapshot: Market[] = [];
     for (const market of this.markets.values()) {
+      if (!marketIsOpen(market, now)) continue;
       const price = qualifyMarketPrice(market, this.quotes, now, { maxAgeMs: Number.POSITIVE_INFINITY });
       const continuityStartedAt = this.continuityStartedAt.get(market.id);
       if (price.quality !== "qualified" || continuityStartedAt == null || continuityStartedAt > now) {

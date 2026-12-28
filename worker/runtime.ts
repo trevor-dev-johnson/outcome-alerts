@@ -26,7 +26,7 @@ type RuntimeOptions = {
     | "recordDurableSnapshotPublication" | "recordDurableSnapshotPublicationFailure">;
   lease: WorkerLease;
   leaseHeartbeatMs: number;
-  additionalCoins?: () => Iterable<string>;
+  catalogCoins: () => ReadonlySet<string>;
   exit?: (code: number) => void;
   radar?: { run: () => Promise<void>; stop: () => void };
 };
@@ -135,10 +135,13 @@ export class WorkerRuntime {
       } catch (error) {
         this.options.health.recordDurableSnapshotPublicationFailure();
         throw error;
+      } finally {
+        // Catalog validation may have changed the allowed set even if
+        // persistence failed after the catalog refresh.
+        this.updateStreamCoins();
       }
       if (result.publishedAt) this.options.health.recordDurableSnapshotPublication(result.publishedAt);
       console.info("market_history_recorded", result);
-      this.updateStreamCoins();
       if (this.acceptingWork && result.inserted > 0 && this.options.radar) {
         // Track for shutdown, but do not hold up WebSocket/polling startup.
         const radar = this.options.radar;
@@ -149,8 +152,9 @@ export class WorkerRuntime {
 
   private updateStreamCoins() {
     if (!this.acceptingWork) return;
-    const coins = new Set(this.alertCoins);
-    for (const coin of this.options.additionalCoins?.() ?? []) coins.add(coin);
+    const catalog = this.options.catalogCoins();
+    const coins = new Set([...this.alertCoins].filter((coin) => catalog.has(coin)));
+    for (const coin of catalog) coins.add(coin);
     this.stream.setCoins(coins);
   }
 

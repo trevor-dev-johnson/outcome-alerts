@@ -193,6 +193,24 @@ describe("qualified market pipeline", () => {
     expect(pipeline.qualifiedMarkets()).toEqual([]);
   });
 
+  it("excludes expired markets from subscriptions and alert observations even before the catalog refreshes", async () => {
+    let now = NOW;
+    const pipeline = new QualifiedMarketPipeline(async () => [
+      { ...catalog[0], closesAt: new Date(NOW + 1_000).toISOString() },
+      { ...catalog[0], id: "42", identityKey: `hip4:42:${"b".repeat(64)}`, yesCoin: "#420", noCoin: "#421" },
+    ], () => now);
+    await refreshAndMonitor(pipeline);
+    const yes = () => pipeline.updateQuote({
+      coin: "#530530", observedAt: now, bestBid: 0.70, bestAsk: 0.72,
+    });
+    expect(yes()).not.toBeNull();
+
+    now += 1_000;
+    expect(pipeline.coins()).toEqual(new Set(["#420", "#421"]));
+    expect(pipeline.coinPairs()).toEqual([["#420", "#421"]]);
+    expect(yes()).toBeNull();
+  });
+
   it("treats a reused outcome id with a new identity as a discontinuous replacement", async () => {
     let current = catalog;
     let now = NOW;
@@ -224,6 +242,16 @@ describe("qualified market pipeline", () => {
     await expect(pipeline.refreshCatalog()).rejects.toThrow("unresolved or conflicting identity");
     expect(pipeline.coins()).toEqual(new Set());
     expect(pipeline.qualifiedMarkets()).toEqual([]);
+  });
+
+  it("fails closed when a catalog identity does not match its market ID", async () => {
+    const pipeline = new QualifiedMarketPipeline(async () => [{
+      ...catalog[0], identityKey: `hip4:42:${"a".repeat(64)}`,
+    }], () => NOW);
+
+    await expect(pipeline.refreshCatalog()).rejects.toThrow("unresolved or conflicting identity");
+    expect(pipeline.coins().size).toBe(0);
+    expect(pipeline.coinPairs()).toEqual([]);
   });
 
   it("coalesces catalog refreshes, reuses fresh metadata, and retries after failure", async () => {

@@ -28,6 +28,7 @@ function harness(options: {
   radar?: { run: () => Promise<void>; stop: () => void };
   botStart?: () => Promise<void>;
   deliveryMode?: AlertDeliveryMode;
+  catalogCoins?: () => ReadonlySet<string>;
 } = {}) {
   const polling = deferred<void>();
   const evaluator = {
@@ -56,6 +57,7 @@ function harness(options: {
     shutdownTimeoutMs: 20_000,
     deliveryMode: options.deliveryMode ?? "active",
     historyEnabled: true,
+    catalogCoins: options.catalogCoins ?? (() => new Set(["#10", "#11"])),
     health,
     lease,
     leaseHeartbeatMs: 20_000,
@@ -78,6 +80,38 @@ afterEach(() => {
 });
 
 describe("WorkerRuntime graceful shutdown", () => {
+  it("keeps active alert subscriptions inside the authoritative catalog across refreshes", async () => {
+    let catalog = new Set(["#10", "#11", "#20", "#21"]);
+    const { runtime, evaluator, stream } = harness({
+      refresh: async () => new Set(["#20", "#811390", "#811360"]),
+      catalogCoins: () => catalog,
+    });
+    await runtime.start();
+
+    expect(evaluator.refresh).toHaveBeenCalledTimes(1);
+    expect([...(stream.setCoins.mock.lastCall?.[0] ?? [])]).toEqual(["#20", "#10", "#11", "#21"]);
+    expect(stream.setCoins.mock.calls.every(([coins]) => !coins.has("#811390") && !coins.has("#811360"))).toBe(true);
+
+    catalog = new Set(["#10", "#11"]);
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(stream.setCoins).toHaveBeenLastCalledWith(catalog);
+    await runtime.requestShutdown("SIGTERM");
+  });
+
+  it("drops subscriptions invalidated by catalog refresh even if snapshot publication fails", async () => {
+    let catalog = new Set(["#10", "#11"]);
+    const { runtime, stream } = harness({
+      catalogCoins: () => catalog,
+      record: async () => {
+        catalog = new Set();
+        throw new Error("Snapshot unavailable after the catalog was cleared");
+      },
+    });
+    await runtime.start();
+    expect(stream.setCoins).toHaveBeenLastCalledWith(new Set());
+    await runtime.requestShutdown("SIGTERM");
+  });
+
   it("starts and refreshes the canary evaluator under the worker lease", async () => {
     const { runtime, evaluator, stream, lease } = harness({ deliveryMode: "canary" });
     await runtime.start();
@@ -148,6 +182,7 @@ describe("WorkerRuntime graceful shutdown", () => {
       shutdownTimeoutMs: 20_000,
       deliveryMode: "suspended",
       historyEnabled: false,
+      catalogCoins: () => new Set(),
       health,
       lease,
       leaseHeartbeatMs: 20_000,
@@ -178,7 +213,7 @@ describe("WorkerRuntime graceful shutdown", () => {
       shutdownTimeoutMs: 20_000,
       deliveryMode: "suspended",
       historyEnabled: true,
-      additionalCoins: () => ["#530530", "#530531"],
+      catalogCoins: () => new Set(["#530530", "#530531"]),
       health: healthHarness(),
       lease: { holderId: "lease-holder", acquire: vi.fn(async () => true), renew: vi.fn(async () => true), release: vi.fn(async () => undefined) },
       leaseHeartbeatMs: 20_000,

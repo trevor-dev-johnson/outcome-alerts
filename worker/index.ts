@@ -77,7 +77,7 @@ async function main() {
     shutdownTimeoutMs: getWorkerShutdownTimeout(),
     deliveryMode,
     historyEnabled: schemaCompatibility === "compatible",
-    additionalCoins: () => prices.coins(),
+    catalogCoins: () => prices.coins(),
     health,
     lease,
     leaseHeartbeatMs: WORKER_LEASE_HEARTBEAT_MS,
