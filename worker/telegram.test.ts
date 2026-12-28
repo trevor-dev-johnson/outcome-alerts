@@ -22,7 +22,7 @@ function alert(marketId: string, outcome: Alert["outcome"] = "YES"): Alert {
 }
 
 describe("sendAlert", () => {
-  it("includes the official Hyperliquid trade button for a valid HIP-4 market", async () => {
+  it("links to the oddsUp page for a valid HIP-4 market", async () => {
     const sendMessage = vi.fn(async () => ({ message_id: 1 }));
     const bot = { api: { sendMessage } } as unknown as Bot;
 
@@ -31,8 +31,8 @@ describe("sendAlert", () => {
     expect(sendMessage).toHaveBeenCalledWith("123", expect.stringContaining("Will the test pass?"), {
       reply_markup: {
         inline_keyboard: [[{
-          text: "Trade on Hyperliquid",
-          url: "https://app.hyperliquid.xyz/trade/%2314730",
+          text: "View on oddsUp",
+          url: "https://oddsup.xyz/markets/1473",
         }]],
       },
     });
@@ -47,7 +47,7 @@ describe("sendAlert", () => {
     expect(sendMessage).toHaveBeenCalledWith("123", expect.stringContaining("Will the test pass?"));
   });
 
-  it("links a NO alert to the corresponding NO outcome asset", async () => {
+  it("links a NO alert to the same oddsUp market page", async () => {
     const sendMessage = vi.fn(async () => ({ message_id: 1 }));
     const bot = { api: { sendMessage } } as unknown as Bot;
 
@@ -56,7 +56,7 @@ describe("sendAlert", () => {
     expect(sendMessage).toHaveBeenCalledWith("123", expect.any(String), {
       reply_markup: {
         inline_keyboard: [[expect.objectContaining({
-          url: "https://app.hyperliquid.xyz/trade/%2314731",
+          url: "https://oddsup.xyz/markets/1473",
         })]],
       },
     });

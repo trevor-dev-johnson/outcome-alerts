@@ -14,7 +14,6 @@ import { describeMarketMovement24h, formatMarketMovement24h } from "@/lib/market
 import { getMarketsPresentationSnapshot } from "@/lib/markets-data";
 import { getMarketHistorySeries } from "@/lib/market-history-data";
 import { DEFAULT_SOCIAL_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
-import { ALERT_DELIVERY_SUSPENDED_MESSAGE } from "@/lib/alert-delivery-status";
 
 export const dynamic = "force-dynamic";
 
@@ -126,7 +125,6 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
         : <aside className="form-panel alert-form-panel" id="alert-configuration">
             <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2>Monitor this market</h2></div>
             <p className="alert-panel-copy">Sign in to save a probability crossing.</p>
-            <div className="notice" role="status">{ALERT_DELIVERY_SUSPENDED_MESSAGE}</div>
             <Link className="btn btn-primary" href={loginHref}>Sign in to create alert</Link>
           </aside>}
       </div>

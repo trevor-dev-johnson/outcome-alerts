@@ -21,6 +21,7 @@ export type AlertMarketContext = {
   venue: string | null;
   currentProbability: number | null;
   source: MarketSource;
+  legacyMarket?: "listed" | "unlisted";
 };
 
 export type AlertMarketContextByAlert = Record<string, AlertMarketContext>;
@@ -63,6 +64,7 @@ function AlertActionButton({ children, danger = false, ariaLabel }: { children: 
 
 function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketContext }) {
   const legacy = !alert.market_identity_key || !alert.yes_coin || !alert.no_coin;
+  const marketHref = `/markets/${encodeURIComponent(alert.market_id)}`;
   const effectiveContext = legacy ? undefined : context;
   const probability = getAlertDisplayProbability(alert, effectiveContext);
   const targetPosition = getAlertTargetPosition(alert, effectiveContext);
@@ -73,7 +75,7 @@ function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketCont
   return <article className={`alert-card alert-card-${alert.status}`}>
     <header className="alert-card-head">
       <div className="alert-card-market">
-        <h2><Link href={`/markets/${alert.market_id}`}>{alert.market_name}</Link></h2>
+        <h2>{!legacy || context?.legacyMarket === "listed" ? <Link href={marketHref}>{alert.market_name}</Link> : alert.market_name}</h2>
         {metadata && <div className="alert-card-meta">{metadata}</div>}
       </div>
       <span className={`alert-status alert-status-${legacy ? "disabled" : alert.status}`}><StatusIcon size={13} aria-hidden="true" />{legacy ? "legacy" : alert.status}</span>
@@ -90,13 +92,15 @@ function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketCont
       <div><span>Target</span><strong>{formatProbability(alert.threshold)}</strong></div>
     </div>
 
-    {legacy && <div className="alert-state-note">Legacy alert is not monitored. Delete and recreate it from the current market.</div>}
+    {legacy && <div className="alert-state-note">This legacy alert is not monitored. {context?.legacyMarket === "listed"
+      ? <>If this is still the outcome you want, <Link href={`${marketHref}#alert-configuration`}>create a new alert on the current market</Link>.</>
+      : <>{context?.legacyMarket === "unlisted" ? "The original market has closed or is no longer listed. " : ""}<Link href="/markets">Choose an open market</Link> to create a new alert.</>}</div>}
     {!legacy && alert.status === "active" && <div className="alert-state-note">
       {targetPosition == null
-        ? "Probability unavailable. Alert saved; Telegram delivery is suspended."
+        ? "Probability unavailable. Evaluation waits for a qualified price."
         : targetPosition.direction === "at"
-          ? "At target · Alert saved; delivery suspended."
-          : `${(targetPosition.distance * 100).toFixed(1)} pp ${targetPosition.direction} target · Delivery suspended.`}
+          ? "At target"
+          : `${(targetPosition.distance * 100).toFixed(1)} pp ${targetPosition.direction} target`}
     </div>}
     {!legacy && alert.status === "triggered" && <div className="alert-state-note alert-state-note-triggered"><CheckCircle2 size={15} aria-hidden="true" />Triggered {formatRelativeTime(alert.triggered_at)}</div>}
     {!legacy && alert.status === "disabled" && <div className="alert-state-note">Not monitoring this market.</div>}

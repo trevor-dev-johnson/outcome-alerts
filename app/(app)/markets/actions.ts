@@ -56,8 +56,8 @@ export async function createAlert(_: AlertFormState, formData: FormData): Promis
   revalidatePath("/alerts");
   return {
     success: profile?.telegram_chat_id
-      ? "Alert saved. Telegram delivery is currently suspended."
-      : "Alert saved. You may connect Telegram, but delivery is currently suspended.",
+      ? "Alert saved. Telegram will notify you on a future qualified crossing."
+      : "Alert saved. Connect Telegram to receive future alerts.",
     alertId: alert.id,
     needsTelegram: !profile?.telegram_chat_id,
   };

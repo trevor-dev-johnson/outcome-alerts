@@ -466,8 +466,8 @@ describe("AlertEvaluator delivery claims", () => {
     expect(sendMessage).toHaveBeenCalledWith("123456", expect.any(String), {
       reply_markup: {
         inline_keyboard: [[{
-          text: "Trade on Hyperliquid",
-          url: "https://app.hyperliquid.xyz/trade/%2310",
+          text: "View on oddsUp",
+          url: "https://oddsup.xyz/markets/1",
         }]],
       },
     });

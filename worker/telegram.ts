@@ -4,7 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Alert } from "@/lib/types";
 import { privacySafeError } from "./logging";
 import { formatProbability } from "@/lib/format";
-import { getHyperliquidMarketUrl } from "@/lib/hyperliquid/market-url";
+import { SITE_URL } from "@/lib/site";
 
 export function createTelegramBot(token: string, supabase: SupabaseClient, workerLeaseHolderId: string) {
   const bot = new Bot(token);
@@ -32,15 +32,14 @@ export function classifyTelegramSendFailure(error: unknown) {
 export async function sendAlert(bot: Bot, chatId: string, alert: Alert, currentPrice: number) {
   const direction = alert.operator === "above" ? "above" : "below";
   const text = ["🚨 oddsup alert", "", alert.market_name, "", `${alert.outcome} crossed ${direction} ${formatProbability(alert.threshold)}.`, `Current probability: ${formatProbability(currentPrice)}`].join("\n");
-  const tradeUrl = getHyperliquidMarketUrl({ id: alert.market_id }, alert.outcome);
-  if (!tradeUrl) {
+  if (!/^(0|[1-9]\d*)$/.test(alert.market_id) || !Number.isSafeInteger(Number(alert.market_id))) {
     await bot.api.sendMessage(chatId, text);
     return;
   }
 
   await bot.api.sendMessage(chatId, text, {
     reply_markup: {
-      inline_keyboard: [[{ text: "Trade on Hyperliquid", url: tradeUrl }]],
+      inline_keyboard: [[{ text: "View on oddsUp", url: `${SITE_URL}/markets/${alert.market_id}` }]],
     },
   });
 }

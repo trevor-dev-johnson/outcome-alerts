@@ -58,12 +58,12 @@ describe("createAlert ownership", () => {
     formData.set("marketId", "42");
     formData.set("marketName", "Isolation market");
     formData.set("outcome", "YES");
-    formData.set("operator", "above");
+    formData.set("operator", "below");
     formData.set("threshold", "60");
     formData.set("currentPrice", "0.4");
     formData.set("user_id", "22222222-2222-4222-8222-222222222222");
 
-    await createAlert({}, formData);
+    const result = await createAlert({}, formData);
 
     expect(insert).toHaveBeenCalledWith(expect.objectContaining({
       user_id: viewerId,
@@ -72,7 +72,9 @@ describe("createAlert ownership", () => {
       yes_coin: "#420",
       no_coin: "#421",
       last_observed_price: 0.4,
+      operator: "below",
     }));
+    expect(result.success).toBe("Alert saved. Connect Telegram to receive future alerts.");
     expect(insert.mock.calls[0][0].user_id).not.toBe(formData.get("user_id"));
   });
 

@@ -5,7 +5,6 @@ import Link from "next/link";
 import { Bell, BellOff, CheckCircle2, Plus, Search, Send } from "lucide-react";
 import { AlertList, getAlertDistance, type AlertMarketContextByAlert } from "@/components/alert-list";
 import type { Alert, AlertStatus } from "@/lib/types";
-import { ALERT_DELIVERY_SUSPENDED_MESSAGE } from "@/lib/alert-delivery-status";
 
 export type AlertFilter = "all" | AlertStatus;
 
@@ -67,7 +66,6 @@ export function AlertsDashboard({ alerts, connected, marketContext, initialFilte
 
   return <>
     <header className="lab-page-heading alerts-lab-heading"><div><h1>My alerts</h1><p>Your markets. Your signals.</p></div><Link href="/markets" className="btn btn-primary"><Plus size={16} aria-hidden="true"/>New alert</Link></header>
-    <div className="notice" role="status">{ALERT_DELIVERY_SUSPENDED_MESSAGE}</div>
 
     <section className="alert-overview" aria-label="Alert overview">
       {stats.map(({ id, label, description, Icon }) => <button key={id} type="button" onClick={() => setFilter(id)} aria-pressed={filter === id}><span>{label}<Icon size={16} aria-hidden="true" /></span><strong>{counts[id]}</strong><small>{description}</small></button>)}
@@ -75,7 +73,7 @@ export function AlertsDashboard({ alerts, connected, marketContext, initialFilte
 
     <section className="alert-channel" aria-labelledby="alert-channel-title">
       <div><span className="alert-channel-icon"><Send size={20} aria-hidden="true" /></span><div><h2 id="alert-channel-title">Telegram notifications</h2><p>Your alert delivery channel</p></div></div>
-      <div><span className="alert-channel-status"><i aria-hidden="true" />{connected ? "Connected" : "Not connected"} · Delivery suspended</span><Link href="/settings">Manage</Link></div>
+      <div><span className="alert-channel-status"><i aria-hidden="true" />{connected ? "Connected" : "Not connected"}</span><Link href="/settings">Manage</Link></div>
     </section>
 
     <section className="alerts-controls" aria-label="Filter alerts">

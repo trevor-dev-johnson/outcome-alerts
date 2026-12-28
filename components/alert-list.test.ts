@@ -40,7 +40,7 @@ describe("AlertList", () => {
     expect(html).toContain("Crosses above 70.0%");
     expect(html).toContain("Current probability");
     expect(html).toContain("66.0%");
-    expect(html).toContain("4.0 pp below target · Delivery suspended.");
+    expect(html).toContain("4.0 pp below target");
     expect(html).toContain('aria-label="Disable alert for Will Boston beat New York?"');
     expect(html).toContain(">Disable</button>");
     expect(html.match(/Created /g)).toHaveLength(1);
@@ -75,7 +75,7 @@ describe("AlertList", () => {
     expect(getAlertDistance(alert)).toBeCloseTo(0.014);
     expect(position?.distance).toBeCloseTo(0.014);
     expect(position?.direction).toBe("above");
-    expect(html).toContain("1.4 pp above target · Delivery suspended.");
+    expect(html).toContain("1.4 pp above target");
     expect(html).not.toContain("Target reached");
     expect(html).not.toContain("Triggered");
   });
@@ -90,15 +90,28 @@ describe("AlertList", () => {
     const legacy = makeAlert({ market_identity_key: null, yes_coin: null, no_coin: null, status: "disabled" });
     const html = renderToStaticMarkup(createElement(AlertList, {
       alerts: [legacy],
-      marketContext: { "alert-1": { category: "Sports", venue: "Replacement", currentProbability: 0.9, source: "live" } },
+      marketContext: { "alert-1": { category: "Sports", venue: "Replacement", currentProbability: 0.9, source: "live", legacyMarket: "unlisted" } },
     }));
     expect(html).toContain(">legacy</span>");
-    expect(html).toContain("Legacy alert is not monitored. Delete and recreate it from the current market.");
+    expect(html).toContain("The original market has closed or is no longer listed.");
+    expect(html).toContain('href="/markets"');
+    expect(html).not.toContain('href="/markets/42"');
     expect(html).not.toContain("Enable alert");
     expect(html).not.toContain(">Enable</button>");
     expect(html).not.toContain("Replacement");
     expect(html).not.toContain("90.0%");
     expect(html).toContain("64.0%");
+    expect(html).toContain("Delete");
+  });
+
+  it("offers a creation link for a legacy alert whose market is still listed", () => {
+    const legacy = makeAlert({ market_identity_key: null, yes_coin: null, no_coin: null });
+    const html = renderToStaticMarkup(createElement(AlertList, {
+      alerts: [legacy],
+      marketContext: { "alert-1": { category: null, venue: null, currentProbability: null, source: "live", legacyMarket: "listed" } },
+    }));
+    expect(html).toContain('href="/markets/42#alert-configuration"');
+    expect(html).toContain("create a new alert on the current market");
     expect(html).toContain("Delete");
   });
 });
