@@ -14,13 +14,12 @@ export type QualifiedMarketUpdate = {
 export type AlertContinuityBreak =
   | "new-qualified-segment"
   | "source-time-regressed"
-  | "source-observation-gap"
-  | "waiting-for-post-gap-books";
+  | "qualified-book-basis-changed";
 
 type AlertContinuity = {
   oldestSourceAt: number;
   latestSourceAt: number;
-  postGapSourceFloor: number | null;
+  provenance: QualifiedMarketPrice["provenance"];
 };
 
 export const MARKET_CATALOG_REFRESH_MS = 60_000;
@@ -184,24 +183,19 @@ export class QualifiedMarketPipeline {
       this.quotes.get(market.yesCoin)?.observedAt ?? oldestSourceAt,
       this.quotes.get(market.noCoin)?.observedAt ?? oldestSourceAt,
     );
-    let postGapSourceFloor = previous?.postGapSourceFloor ?? null;
     let alertContinuityBreak: AlertContinuityBreak | null = null;
     if (!previous) {
       alertContinuityBreak = "new-qualified-segment";
     } else if (oldestSourceAt < previous.oldestSourceAt || latestSourceAt < previous.latestSourceAt) {
       alertContinuityBreak = "source-time-regressed";
-    } else if (latestSourceAt - previous.latestSourceAt > MAX_BOOK_AGE_MS) {
-      // The latest contributing source time detects a gap in updates to the
-      // market. The oldest time can jump when a quiet companion catches up.
-      alertContinuityBreak = "source-observation-gap";
-      postGapSourceFloor = latestSourceAt;
-    } else if (postGapSourceFloor != null) {
-      // A quote paired with a pre-gap book cannot establish a crossing.
-      // The update that refreshes the last pre-gap book only seeds a baseline.
-      alertContinuityBreak = "waiting-for-post-gap-books";
+    } else if (price.provenance !== previous.provenance) {
+      // Adding the companion book after reconnect changes the calculation.
+      // Establish a baseline for the two-book price before arming a crossing.
+      alertContinuityBreak = "qualified-book-basis-changed";
     }
-    if (postGapSourceFloor != null && oldestSourceAt >= postGapSourceFloor) postGapSourceFloor = null;
-    this.alertContinuity.set(marketId, { oldestSourceAt, latestSourceAt, postGapSourceFloor });
+    // A quiet book can stay valid for the life of its acknowledged
+    // subscription. Losing that subscription clears this state.
+    this.alertContinuity.set(marketId, { oldestSourceAt, latestSourceAt, provenance: price.provenance });
     const previousHistoryStart = this.continuityStartedAt.get(marketId);
     const historyStart = previousHistoryStart ?? receivedAt;
     if (previousHistoryStart == null) this.continuityStartedAt.set(marketId, historyStart);

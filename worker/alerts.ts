@@ -190,9 +190,9 @@ export class AlertEvaluator {
     const crossed = didCrossThreshold({ operator: alert.operator, previousPrice, currentPrice, threshold: alert.threshold });
 
     if (continuityBreak && crossed) {
-      console.info("alert_crossing_rejected", { reason: continuityBreak });
+      console.info("alert_crossing_rejected", { marketId: alert.market_id, reason: continuityBreak });
     } else if (previousPrice == null && isAtOrPastThreshold(alert, currentPrice)) {
-      console.info("alert_crossing_rejected", { reason: continuityBreak ?? "fresh-baseline-required" });
+      console.info("alert_crossing_rejected", { marketId: alert.market_id, reason: continuityBreak ?? "fresh-baseline-required" });
     }
 
     if (crossed && !continuityBreak) {
@@ -221,13 +221,15 @@ export class AlertEvaluator {
           if (this.delivery.mode === "canary") {
             try {
               if (!await this.canaryTargetIsCurrent(alert)) {
-                console.warn("alert_canary_send_blocked", { reason: "canary-target-no-longer-eligible" });
+                console.warn("alert_canary_send_blocked", { marketId: alert.market_id, reason: "canary-target-no-longer-eligible" });
                 return;
               }
             } catch (error) {
               // Retain the claim and never retry Telegram if authorization
               // cannot be re-established after the claim.
-              console.warn("alert_canary_send_blocked", { reason: "canary-target-check-failed", error: privacySafeError(error) });
+              console.warn("alert_canary_send_blocked", {
+                marketId: alert.market_id, reason: "canary-target-check-failed", error: privacySafeError(error),
+              });
               return;
             }
           }
@@ -248,6 +250,7 @@ export class AlertEvaluator {
           return;
         }
         console.info("alert_crossing_rejected", {
+          marketId: alert.market_id,
           reason: canaryTargetChanged ? "canary-target-no-longer-eligible" : "claim-not-granted",
         });
       } catch (error) {

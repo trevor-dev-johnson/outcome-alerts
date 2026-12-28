@@ -36,12 +36,17 @@ vi.mock("ws", () => {
     close() {
       this.emit("close", 1000);
     }
+
+    terminate() {
+      this.readyState = 3;
+      this.emit("close", 1006);
+    }
   }
 
   return { default: FakeWebSocket };
 });
 
-import { HYPERLIQUID_BOOTSTRAP_PAIRS_PER_SECOND, HYPERLIQUID_HEARTBEAT_INTERVAL_MS, HYPERLIQUID_MAX_SUBSCRIPTIONS, HyperliquidStream } from "./hyperliquid";
+import { HYPERLIQUID_BOOTSTRAP_PAIRS_PER_SECOND, HYPERLIQUID_HEARTBEAT_INTERVAL_MS, HYPERLIQUID_HEARTBEAT_TIMEOUT_MS, HYPERLIQUID_MAX_SUBSCRIPTIONS, HyperliquidStream } from "./hyperliquid";
 import { QualifiedMarketPipeline } from "./price-pipeline";
 import { MarketHistoryRecorder } from "./history";
 
@@ -97,10 +102,50 @@ describe("Hyperliquid alert price stream", () => {
     expect(socket.sent).toEqual([JSON.stringify({ method: "ping" })]);
 
     socket.emit("message", JSON.stringify({ channel: "pong" }));
+    vi.advanceTimersByTime(HYPERLIQUID_HEARTBEAT_TIMEOUT_MS);
     expect(onQuote).not.toHaveBeenCalled();
+    expect(websocketState.instances).toHaveLength(1);
 
     stream.stop();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("invalidates acknowledged books after a missed heartbeat and seeds a new segment after reconnect", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const pipeline = new QualifiedMarketPipeline(async () => [{
+      id: "101", identityKey: `hip4:101:${"a".repeat(64)}`,
+      name: "Quiet market", yesCoin: "#1010", noCoin: "#1011", yesPrice: null, noPrice: null,
+    }]);
+    const observations: ReturnType<typeof pipeline.updateQuote>[] = [];
+    const stream = new HyperliquidStream("wss://example.test/ws", quote => {
+      observations.push(pipeline.updateQuote(quote));
+    }, undefined, coverage => pipeline.setMonitoredCoins(coverage.acknowledgedCoins));
+    stream.setCoins(await pipeline.refreshCatalog());
+    stream.start();
+    const book = (index: number, bid: string, ask: string) => websocketState.instances[index].emit(
+      "message", JSON.stringify({
+        channel: "l2Book",
+        data: { coin: "#1010", time: Date.now(), levels: [[{ px: bid, sz: "1" }], [{ px: ask, sz: "1" }]] },
+      }),
+    );
+    websocketState.instances[0].emit("open");
+    book(0, "0.39", "0.41");
+    expect(pipeline.qualifiedMarkets()[0]?.yesPrice).toBe(0.4);
+
+    await vi.advanceTimersByTimeAsync(HYPERLIQUID_HEARTBEAT_INTERVAL_MS + HYPERLIQUID_HEARTBEAT_TIMEOUT_MS);
+    expect(console.warn).toHaveBeenCalledWith("hyperliquid_heartbeat_timeout");
+    expect(stream.coverage().acknowledged).toBe(0);
+    expect(pipeline.qualifiedMarkets()).toEqual([]);
+    book(0, "0.60", "0.62");
+    expect(observations).toHaveLength(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    websocketState.instances[1].emit("open");
+    book(1, "0.60", "0.62");
+    expect(observations.at(-1)).toEqual(expect.objectContaining({
+      alertContinuityBreak: "new-qualified-segment", continuous: false,
+    }));
+    stream.stop();
   });
 
   it("replaces the heartbeat on reconnect and restores each subscription once", () => {

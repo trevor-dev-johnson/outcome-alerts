@@ -257,9 +257,9 @@ describe("AlertEvaluator canary isolation", () => {
   const target = () => alert({ id: delivery.alertId, user_id: delivery.userId });
 
   it.each([
-    { mode: "continuous feed", feedGap: false },
-    { mode: "genuine feed gap", feedGap: true },
-  ])("replays a quiet NO book moving YES above 23.7% with a $mode", async ({ feedGap }) => {
+    { mode: "verified quiet feed", interrupted: false },
+    { mode: "confirmed feed interruption", interrupted: true },
+  ])("replays a crossing above 23.7% after a $mode", async ({ interrupted }) => {
     const selected = { ...target(), threshold: 0.237 };
     const database = new FakeSupabase([selected]);
     const start = Date.parse("2026-12-27T19:41:00Z");
@@ -274,7 +274,8 @@ describe("AlertEvaluator canary isolation", () => {
       yesPrice: null,
       noPrice: null,
     }], () => now);
-    pipeline.setMonitoredCoins(await pipeline.refreshCatalog());
+    const coins = await pipeline.refreshCatalog();
+    pipeline.setMonitoredCoins(coins);
     await evaluator.refresh();
 
     async function book(coin: string, seconds: number, midpoint: number) {
@@ -291,26 +292,27 @@ describe("AlertEvaluator canary isolation", () => {
 
     await book("#10", 0, 0.235);
     await book("#11", 0, 0.765);
-    if (!feedGap) {
-      await book("#10", 5, 0.236);
-      await book("#10", 10, 0.236);
-      await book("#10", 15, 0.236);
+    if (interrupted) {
+      pipeline.setMonitoredCoins([]);
+      expect(pipeline.qualifiedMarkets()).toEqual([]);
+      pipeline.setMonitoredCoins(coins);
     }
-    const prior = await book("#10", 20, 0.236);
-    const crossing = await book("#11", 21, 0.76);
+    const prior = await book("#10", 80, 0.236);
+    const crossing = await book("#11", 81, 0.76);
     expect(prior.price.yesProbability).toBeLessThan(0.237);
-    expect(crossing.price.observedAt - prior.price.observedAt).toBe(20_000);
     expect(crossing.price.yesProbability).toBeCloseTo(0.238);
-    expect(crossing.continuous).toBe(!feedGap);
-    expect(crossing.alertContinuityBreak).toBe(feedGap ? "waiting-for-post-gap-books" : null);
-    await book("#11", 22, 0.76);
+    expect(crossing.continuous).toBe(!interrupted);
+    expect(crossing.alertContinuityBreak).toBe(interrupted ? "qualified-book-basis-changed" : null);
+    await book("#11", 82, 0.76);
 
-    expect(sendMessage).toHaveBeenCalledTimes(feedGap ? 0 : 1);
-    expect(database.completeCalls).toBe(feedGap ? 0 : 1);
-    if (feedGap) {
-      expect(console.info).toHaveBeenCalledWith("alert_crossing_rejected", { reason: "waiting-for-post-gap-books" });
-      await book("#11", 23, 0.765);
-      await book("#11", 24, 0.76);
+    expect(sendMessage).toHaveBeenCalledTimes(interrupted ? 0 : 1);
+    expect(database.completeCalls).toBe(interrupted ? 0 : 1);
+    if (interrupted) {
+      expect(console.info).toHaveBeenCalledWith("alert_crossing_rejected", {
+        marketId: selected.market_id, reason: "qualified-book-basis-changed",
+      });
+      await book("#11", 83, 0.765);
+      await book("#11", 84, 0.76);
       expect(sendMessage).toHaveBeenCalledTimes(1);
       expect(database.completeCalls).toBe(1);
     } else {

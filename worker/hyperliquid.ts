@@ -17,6 +17,7 @@ export type HyperliquidSubscriptionCoverage = {
 type CoverageHandler = (coverage: HyperliquidSubscriptionCoverage) => void;
 
 export const HYPERLIQUID_HEARTBEAT_INTERVAL_MS = 50_000;
+export const HYPERLIQUID_HEARTBEAT_TIMEOUT_MS = 10_000;
 // Hyperliquid documents these as aggregate API limits. This worker deliberately
 // uses one socket and never treats extra connections as additional capacity.
 export const HYPERLIQUID_MAX_SUBSCRIPTIONS = 1_000;
@@ -39,6 +40,8 @@ export class HyperliquidStream {
   private connected = false;
   private reconnectTimer: NodeJS.Timeout | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
+  private heartbeatTimeout: NodeJS.Timeout | null = null;
+  private heartbeatDeadline: number | null = null;
   private reconnectAttempt = 0;
   private stopped = true;
   private pendingQuotes = new Map<string, BookQuote>();
@@ -86,7 +89,11 @@ export class HyperliquidStream {
     const requested = new Set(nextCoins);
     const selected = new Set([...requested].slice(0, HYPERLIQUID_MAX_SUBSCRIPTIONS));
     const capacityRejected = new Set([...requested].slice(HYPERLIQUID_MAX_SUBSCRIPTIONS));
-    for (const coin of this.coins) if (!selected.has(coin)) this.send("unsubscribe", coin);
+    for (const coin of this.coins) {
+      if (selected.has(coin)) continue;
+      this.pendingQuotes.delete(coin);
+      this.send("unsubscribe", coin);
+    }
     for (const coin of selected) {
       if (!this.coins.has(coin) && this.connected) {
         this.pendingCoins.add(coin);
@@ -143,7 +150,12 @@ export class HyperliquidStream {
       this.startHeartbeat(socket);
     });
     socket.on("message", (raw) => {
-      if (this.socket === socket) this.handleMessage(String(raw));
+      if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+      if (this.heartbeatDeadline != null && Date.now() >= this.heartbeatDeadline) {
+        this.expireHeartbeat(socket);
+        return;
+      }
+      this.handleMessage(String(raw));
     });
     socket.on("error", (error) => {
       this.onStatus("error");
@@ -153,6 +165,7 @@ export class HyperliquidStream {
       if (this.socket !== socket) return;
       this.socket = null;
       this.connected = false;
+      this.pendingQuotes.clear();
       this.acknowledgedCoins.clear();
       this.pendingCoins.clear();
       this.clearHeartbeat();
@@ -173,6 +186,8 @@ export class HyperliquidStream {
     this.clearHeartbeat();
     this.heartbeatTimer = setInterval(() => {
       if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+      this.heartbeatDeadline = Date.now() + HYPERLIQUID_HEARTBEAT_TIMEOUT_MS;
+      this.heartbeatTimeout = setTimeout(() => this.expireHeartbeat(socket), HYPERLIQUID_HEARTBEAT_TIMEOUT_MS);
       socket.send(JSON.stringify({ method: "ping" }));
       console.debug("hyperliquid_heartbeat_sent");
     }, HYPERLIQUID_HEARTBEAT_INTERVAL_MS);
@@ -181,6 +196,21 @@ export class HyperliquidStream {
   private clearHeartbeat() {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
+    this.clearHeartbeatDeadline();
+  }
+
+  private clearHeartbeatDeadline() {
+    if (this.heartbeatTimeout) clearTimeout(this.heartbeatTimeout);
+    this.heartbeatTimeout = null;
+    this.heartbeatDeadline = null;
+  }
+
+  private expireHeartbeat(socket: WebSocket) {
+    if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+    console.warn("hyperliquid_heartbeat_timeout");
+    // Stop accepting frames from an unverified connection. Close handling
+    // invalidates subscriptions and their queued quotes before reconnecting.
+    socket.terminate();
   }
 
   private pairKey([yes, no]: readonly [string, string]) { return `${yes}\u0000${no}`; }
@@ -267,6 +297,7 @@ export class HyperliquidStream {
         };
       };
       if (message.channel === "pong") {
+        this.clearHeartbeatDeadline();
         console.debug("hyperliquid_heartbeat_received");
         return;
       }
@@ -278,6 +309,7 @@ export class HyperliquidStream {
         if (message.data.status && message.data.status !== "ok") {
           this.acknowledgedCoins.delete(coin);
           this.rejectedCoins.add(coin);
+          this.pendingQuotes.delete(coin);
         } else {
           this.rejectedCoins.delete(coin);
           this.acknowledgedCoins.add(coin);
