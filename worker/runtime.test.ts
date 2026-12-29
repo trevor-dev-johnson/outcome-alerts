@@ -81,6 +81,23 @@ afterEach(() => {
 });
 
 describe("WorkerRuntime graceful shutdown", () => {
+  it("waits through a previous holder’s 60 second lease without starting work", async () => {
+    const { runtime, lease, stream, evaluator, history, bot } = harness();
+    const availableAt = Date.now() + 60_000;
+    lease.acquire.mockImplementation(async () => Date.now() >= availableAt);
+    const startup = runtime.start();
+    await vi.advanceTimersByTimeAsync(59_999);
+    expect(stream.start).not.toHaveBeenCalled();
+    expect(evaluator.refresh).not.toHaveBeenCalled();
+    expect(history.record).not.toHaveBeenCalled();
+    expect(bot.start).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await startup;
+    expect(stream.start).toHaveBeenCalledOnce();
+    expect(bot.start).toHaveBeenCalledOnce();
+    await runtime.requestShutdown("SIGTERM");
+  });
+
   it("recognizes newly created alerts on the default 15 second synchronization cadence", async () => {
     const watched = new Set<string>();
     const { runtime, stream, evaluator } = harness({
@@ -145,7 +162,9 @@ describe("WorkerRuntime graceful shutdown", () => {
   it("starts no process surface when another worker holds the lease", async () => {
     const { runtime, stream, bot, health, lease } = harness();
     lease.acquire.mockResolvedValue(false);
-    await expect(runtime.start()).rejects.toThrow("worker_lease_unavailable");
+    const failure = expect(runtime.start()).rejects.toThrow("worker_lease_unavailable");
+    await vi.advanceTimersByTimeAsync(70_000);
+    await failure;
     expect(stream.start).not.toHaveBeenCalled();
     expect(bot.start).not.toHaveBeenCalled();
     expect(health.start).not.toHaveBeenCalled();

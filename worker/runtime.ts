@@ -6,6 +6,9 @@ import type { WorkerHealthReporter } from "./health";
 import type { WorkerLease } from "./lease";
 import { privacySafeError } from "./logging";
 
+const LEASE_ACQUIRE_RETRY_MS = 5_000;
+const LEASE_ACQUIRE_HANDOFF_MS = 70_000;
+
 type ShutdownReason = "SIGINT" | "SIGTERM" | "LEASE_LOST" | "BOT_STOPPED";
 
 type RuntimeBot = {
@@ -54,7 +57,7 @@ export class WorkerRuntime {
   }
 
   async start() {
-    if (!await this.options.lease.acquire()) throw new Error("worker_lease_unavailable");
+    if (!await this.acquireLease()) return;
     this.options.health.recordWorkerLease("active");
     this.options.health.start();
     this.leaseTimer = setInterval(() => { void this.renewLease(); }, this.options.leaseHeartbeatMs);
@@ -80,6 +83,25 @@ export class WorkerRuntime {
       console.error("telegram_bot_stopped_unexpectedly", { error: privacySafeError(error) });
       if (this.acceptingWork) void this.requestShutdown("BOT_STOPPED");
     });
+  }
+
+  private async acquireLease() {
+    const startedAt = Date.now();
+    let waiting = false;
+    while (this.acceptingWork) {
+      if (await this.options.lease.acquire()) {
+        if (this.acceptingWork) return true;
+        await this.options.lease.release();
+        return false;
+      }
+      if (Date.now() - startedAt >= LEASE_ACQUIRE_HANDOFF_MS) throw new Error("worker_lease_unavailable");
+      if (!waiting) {
+        waiting = true;
+        console.info("worker_lease_waiting_for_handoff", { timeoutMs: LEASE_ACQUIRE_HANDOFF_MS });
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, LEASE_ACQUIRE_RETRY_MS));
+    }
+    return false;
   }
 
   requestShutdown(signal: ShutdownReason) {
