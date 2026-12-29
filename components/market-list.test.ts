@@ -8,6 +8,7 @@ import {
   formatVolume24hUsd,
   formatVenueLabel,
   MarketHybridList,
+  MarketList,
   MarketTerminalTable,
   MISSING_VENUE_FILTER,
   PROTOCOL_NATIVE_VENUE_FILTER,
@@ -15,6 +16,27 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Market } from "@/lib/types";
+import { MarketDataStatusProvider } from "./market-data-status";
+
+it.each([["live", 1], ["stale", 0]] as const)("shows the compact price availability for a %s snapshot", (source, livePrices) => {
+  const html = renderToStaticMarkup(createElement(MarketDataStatusProvider, null,
+    createElement(MarketList, {
+      initialMarkets: [
+        market({ priceQuality: "qualified" }),
+        market({ id: "2", yesPrice: null, noPrice: null }),
+      ],
+      initialSource: source,
+      initialFetchedAt: new Date().toISOString(),
+      initialVolume24hUsd: null,
+      initialMovement24hByMarket: {},
+      initialSparkline24hByMarket: {},
+    }),
+  ));
+  expect(html).toContain(`2 markets · ${livePrices} live prices`);
+  expect(html).toContain('aria-label="About live prices" aria-expanded="false"');
+  expect(html).toMatch(/role="tooltip"[^>]* hidden="">Live prices come from/);
+  expect(html).not.toContain("Live catalog:");
+});
 
 describe("market snapshot freshness display", () => {
   afterEach(() => vi.useRealTimers());
