@@ -1,4 +1,5 @@
-import type { AlertEvaluator } from "./alerts";
+import type { Alert } from "@/lib/types";
+import type { AlertEvaluator, AlertSyncSource } from "./alerts";
 import type { HyperliquidStream } from "./hyperliquid";
 import type { MarketHistoryRecorder } from "./history";
 import type { AlertDeliveryMode } from "./config";
@@ -8,6 +9,7 @@ import { privacySafeError } from "./logging";
 
 const LEASE_ACQUIRE_RETRY_MS = 5_000;
 const LEASE_ACQUIRE_HANDOFF_MS = 70_000;
+const ALERT_CHANGE_BATCH_MS = 100;
 
 type ShutdownReason = "SIGINT" | "SIGTERM" | "LEASE_LOST" | "BOT_STOPPED";
 
@@ -30,6 +32,8 @@ type RuntimeOptions = {
   lease: WorkerLease;
   leaseHeartbeatMs: number;
   catalogCoins: () => ReadonlySet<string>;
+  onAlertArmed?: (alert: Alert) => void;
+  subscribeToAlertChanges?: (invalidate: () => void) => () => Promise<void>;
   exit?: (code: number) => void;
   radar?: { run: () => Promise<void>; stop: () => void };
 };
@@ -37,6 +41,9 @@ type RuntimeOptions = {
 export class WorkerRuntime {
   private acceptingWork = true;
   private alertTimer: ReturnType<typeof setInterval> | null = null;
+  private alertChangeTimer: ReturnType<typeof setTimeout> | null = null;
+  private alertChangePending = false;
+  private stopAlertChanges: (() => Promise<void>) | null = null;
   private historyTimer: ReturnType<typeof setInterval> | null = null;
   private leaseTimer: ReturnType<typeof setInterval> | null = null;
   private activeOperations = new Set<Promise<void>>();
@@ -63,7 +70,14 @@ export class WorkerRuntime {
     this.leaseTimer = setInterval(() => { void this.renewLease(); }, this.options.leaseHeartbeatMs);
     const alertDeliveryEnabled = this.options.deliveryMode !== "suspended";
     const startup: Promise<void>[] = [];
-    if (alertDeliveryEnabled) startup.push(this.syncAlerts());
+    if (alertDeliveryEnabled) {
+      try {
+        this.stopAlertChanges = this.options.subscribeToAlertChanges?.(() => this.invalidateAlerts()) ?? null;
+      } catch (error) {
+        console.warn("alert_realtime_start_failed", { error: privacySafeError(error) });
+      }
+      startup.push(this.syncAlerts("startup"));
+    }
     if (this.options.historyEnabled) startup.push(this.syncMarketHistory());
     await Promise.all(startup);
     if (!this.acceptingWork) return;
@@ -141,11 +155,30 @@ export class WorkerRuntime {
     });
   }
 
-  private syncAlerts() {
+  private invalidateAlerts() {
+    if (!this.acceptingWork) return;
+    this.alertChangePending = true;
+    if (this.alertChangeTimer || this.activeByName.has("alert_sync")) return;
+    this.alertChangeTimer = setTimeout(() => {
+      this.alertChangeTimer = null;
+      void this.syncAlerts("realtime");
+    }, ALERT_CHANGE_BATCH_MS);
+  }
+
+  private syncAlerts(source: AlertSyncSource = "poll") {
     return this.runTracked("alert_sync", async () => {
-      const coins = await this.evaluator.refresh();
-      this.alertCoins = coins;
+      if (this.alertChangeTimer) clearTimeout(this.alertChangeTimer);
+      this.alertChangeTimer = null;
+      const syncSource = this.alertChangePending ? "realtime" : source;
+      this.alertChangePending = false;
+      const arms: Alert[] = [];
+      this.alertCoins = await this.evaluator.refresh((arm) => arms.push(arm), syncSource);
       this.updateStreamCoins();
+      if (this.acceptingWork) {
+        for (const arm of arms) this.options.onAlertArmed?.(arm);
+      }
+    }).finally(() => {
+      if (this.alertChangePending) this.invalidateAlerts();
     });
   }
 
@@ -185,9 +218,11 @@ export class WorkerRuntime {
     console.info("worker_stopping", { signal, timeoutMs: this.options.shutdownTimeoutMs });
     this.acceptingWork = false;
     if (this.alertTimer) clearInterval(this.alertTimer);
+    if (this.alertChangeTimer) clearTimeout(this.alertChangeTimer);
     if (this.historyTimer) clearInterval(this.historyTimer);
     if (this.leaseTimer) clearInterval(this.leaseTimer);
     this.alertTimer = null;
+    this.alertChangeTimer = null;
     this.historyTimer = null;
     this.leaseTimer = null;
 
@@ -199,7 +234,9 @@ export class WorkerRuntime {
     const stopBot = Promise.resolve()
       .then(() => this.bot.stop())
       .catch((error) => console.error("telegram_bot_stop_failed", { error: privacySafeError(error) }));
+    const changeStreamStop = Promise.resolve().then(() => this.stopAlertChanges?.());
     const drain = Promise.allSettled([
+      changeStreamStop,
       ...this.activeOperations,
       this.evaluator.drain(),
       stopBot,

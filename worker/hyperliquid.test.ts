@@ -431,6 +431,36 @@ describe("Hyperliquid alert price stream", () => {
     stream.stop();
   });
 
+  it("primes an already bootstrapped watched market once without exceeding the shared pair budget", () => {
+    const stream = new HyperliquidStream("wss://example.test/ws", vi.fn());
+    const pair = ["#10", "#11"] as const;
+    stream.setCoins(pair, new Set(["#11"]));
+    stream.setCoinPairs([pair]);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    for (const coin of pair) socket.emit("message", JSON.stringify({
+      channel: "subscriptionResponse", data: { status: "ok", subscription: { type: "l2Book", coin } },
+    }));
+    const posts = () => socket.sent.map((message) => JSON.parse(message)).filter((message) => message.method === "post");
+    vi.advanceTimersByTime(1_000);
+    expect(posts()).toHaveLength(2);
+    stream.primeAlertBaseline("#11");
+    for (const post of posts()) socket.emit("message", JSON.stringify({
+      channel: "post", data: { id: post.id, response: { type: "info", payload: {
+        type: "l2Book", data: { coin: post.request.payload.coin, time: Date.now(), levels: [[], []] },
+      } } },
+    }));
+    stream.primeAlertBaseline("#11");
+    stream.primeAlertBaseline("#11");
+    vi.advanceTimersByTime(1_000);
+    expect(posts()).toHaveLength(4);
+    stream.primeAlertBaseline("#11");
+    vi.advanceTimersByTime(1_000);
+    expect(posts()).toHaveLength(4);
+    stream.stop();
+  });
+
   it("throttles bootstrap posts below the aggregate client-message ceiling", () => {
     const stream = new HyperliquidStream("wss://example.test/ws", vi.fn());
     const pairs = Array.from({ length: 10 }, (_, market) => [`#${market}0`, `#${market}1`] as const);

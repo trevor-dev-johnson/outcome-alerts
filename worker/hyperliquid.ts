@@ -32,6 +32,7 @@ const HYPERLIQUID_MAX_MESSAGES_PER_MINUTE = 2_000;
 const MESSAGE_WINDOW_MS = 60_000;
 const HEARTBEAT_MESSAGE_RESERVE = 2;
 const BOOTSTRAP_STALL_MS = 30_000;
+const ALERT_BASELINE_PRIME_COOLDOWN_MS = 15_000;
 const BOOK_SUBSCRIPTION = "l2Book";
 
 export class HyperliquidStream {
@@ -61,6 +62,7 @@ export class HyperliquidStream {
   private nextPostId = 1;
   private pendingBookRequests = new Map<number, { coin: string; pair: readonly [string, string]; sentAt: number }>();
   private bootstrapAttempts = new Map<string, number>();
+  private lastAlertBaselinePrime = new Map<string, number>();
 
   constructor(
     private readonly url: string,
@@ -132,7 +134,28 @@ export class HyperliquidStream {
 
   setCoinPairs(pairs: Iterable<readonly [string, string]>) {
     this.coinPairs = [...pairs].filter(([yes, no]) => yes !== no);
+    if (this.lastAlertBaselinePrime.size) {
+      const keys = new Set(this.coinPairs.map((pair) => this.pairKey(pair)));
+      for (const key of this.lastAlertBaselinePrime.keys()) {
+        if (!keys.has(key)) this.lastAlertBaselinePrime.delete(key);
+      }
+    }
     this.queueBootstrapPairs();
+  }
+
+  primeAlertBaseline(coin: string) {
+    if (!this.connected || !this.watchedCoins.has(coin)) return;
+    const pair = this.coinPairs.find(([yes, no]) => yes === coin || no === coin);
+    if (!pair || !pair.every((side) => this.coins.has(side) && this.acknowledgedCoins.has(side))) return;
+    const key = this.pairKey(pair);
+    const now = Date.now();
+    if (now - (this.lastAlertBaselinePrime.get(key) ?? -Infinity) < ALERT_BASELINE_PRIME_COOLDOWN_MS
+      || this.queuedBootstrapPairs.has(key)
+      || [...this.pendingBookRequests.values()].some((request) => this.pairKey(request.pair) === key)) return;
+    this.lastAlertBaselinePrime.set(key, now);
+    this.queuedBootstrapPairs.add(key);
+    this.bootstrapQueue.push(pair);
+    if (!this.bootstrapTimer) this.bootstrapTimer = setInterval(() => this.sendBootstrapBatch(), 1_000);
   }
 
   coverage(): HyperliquidSubscriptionCoverage {
@@ -256,6 +279,7 @@ export class HyperliquidStream {
     this.bootstrappedPairs.clear();
     this.pendingBookRequests.clear();
     this.bootstrapAttempts.clear();
+    this.lastAlertBaselinePrime.clear();
   }
 
   private queueBootstrapPairs() {

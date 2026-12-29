@@ -52,6 +52,24 @@ describe("qualified market pipeline", () => {
     ]);
   });
 
+  it("seeds only from post-arm, qualified observations on the current subscription", async () => {
+    let now = NOW;
+    const pipeline = new QualifiedMarketPipeline(async () => catalog, () => now);
+    await refreshAndMonitor(pipeline);
+    const [market] = catalog;
+    pipeline.updateQuote({ coin: market.yesCoin, observedAt: now, bestBid: .39, bestAsk: .41 });
+    expect(pipeline.activationBaseline(market.yesCoin, market.identityKey!, NOW + 1)).toEqual({ probability: null });
+    now += 10;
+    pipeline.updateQuote({ coin: market.noCoin, observedAt: now, bestBid: .59, bestAsk: .61 });
+    expect(pipeline.activationBaseline(market.yesCoin, market.identityKey!, NOW + 1)).toEqual({ probability: .4 });
+    expect(pipeline.activationBaseline(market.yesCoin, "wrong-identity", NOW)).toBeNull();
+    now += 1;
+    pipeline.updateQuote({ coin: market.noCoin, observedAt: now, bestBid: .69, bestAsk: .60 });
+    expect(pipeline.activationBaseline(market.yesCoin, market.identityKey!, NOW)).toEqual({ probability: null });
+    pipeline.setMonitoredCoins([]);
+    expect(pipeline.activationBaseline(market.yesCoin, market.identityKey!, NOW)).toEqual({ probability: null });
+  });
+
   it("keeps a quiet market continuous on a still-acknowledged subscription", async () => {
     let now = NOW;
     const pipeline = new QualifiedMarketPipeline(async () => catalog, () => now);

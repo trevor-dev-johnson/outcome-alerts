@@ -26,6 +26,7 @@ async function main() {
   if (schemaCompatibility !== "compatible") throw new Error("worker_schema_incompatible");
   const lease = createSupabaseWorkerLease(supabase);
   const bot = createTelegramBot(requireServerEnv("TELEGRAM_BOT_TOKEN"), supabase, lease.holderId);
+  const prices = new QualifiedMarketPipeline();
   const evaluator = new AlertEvaluator(supabase, bot, {
     delivery,
     requireFreshBaseline: true,
@@ -35,7 +36,6 @@ async function main() {
   const radarConfig = getRadarDeliveryConfig();
   const radarOn = deliveryMode === "active" && radarConfig.enabled;
   let recordedMarkets: Market[] = [];
-  const prices = new QualifiedMarketPipeline();
   const radar = radarOn ? new RadarEngine(createRadarStore(supabase, lease.holderId),
     (chat, text, signal) => bot.api.sendMessage(chat, text, { link_preview_options: { is_disabled: true } },
       signal as unknown as Parameters<typeof bot.api.sendMessage>[3]), true, Date.now, {},
@@ -87,6 +87,27 @@ async function main() {
     health,
     lease,
     leaseHeartbeatMs: WORKER_LEASE_HEARTBEAT_MS,
+    onAlertArmed: (arm) => {
+      const coin = arm.outcome === "YES" ? arm.yes_coin : arm.no_coin;
+      if (!coin || !arm.market_identity_key) return;
+      const armedAt = Date.parse(arm.arm_generation === 1 ? arm.created_at : arm.updated_at);
+      const observation = prices.activationBaseline(coin, arm.market_identity_key, armedAt);
+      if (!observation) return;
+      if (observation.probability == null) stream.primeAlertBaseline(coin);
+      else evaluator.seedActivationBaseline(arm, observation.probability);
+    },
+    subscribeToAlertChanges: (invalidate) => {
+      const channel = supabase.channel("worker-alert-changes")
+        .on("postgres_changes", { event: "*", schema: "public", table: "alerts" },
+          (change) => { if (evaluator.needsRealtimeRefresh(change)) invalidate(); })
+        .subscribe((status) => {
+          console.info("alert_realtime_status", { status });
+          if (status === "SUBSCRIBED") invalidate();
+        });
+      return async () => {
+        if (await supabase.removeChannel(channel) !== "ok") throw new Error("alert_realtime_unsubscribe_failed");
+      };
+    },
     radar: radar ? { run: () => radar.run(recordedMarkets), stop: () => radar.stop() } : undefined,
   });
   process.once("SIGINT", () => { void runtime.requestShutdown("SIGINT"); });

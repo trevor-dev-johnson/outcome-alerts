@@ -30,6 +30,7 @@ function harness(options: {
   deliveryMode?: AlertDeliveryMode;
   catalogCoins?: () => ReadonlySet<string>;
   alertSyncIntervalMs?: number;
+  subscribeToAlertChanges?: (invalidate: () => void) => () => Promise<void>;
 } = {}) {
   const polling = deferred<void>();
   const evaluator = {
@@ -64,6 +65,7 @@ function harness(options: {
     leaseHeartbeatMs: 20_000,
     exit,
     radar: options.radar,
+    subscribeToAlertChanges: options.subscribeToAlertChanges,
   });
   return { runtime, evaluator, stream, history, bot, health, lease, exit };
 }
@@ -96,6 +98,36 @@ describe("WorkerRuntime graceful shutdown", () => {
     expect(stream.start).toHaveBeenCalledOnce();
     expect(bot.start).toHaveBeenCalledOnce();
     await runtime.requestShutdown("SIGTERM");
+  });
+
+  it("batches Realtime events, keeps one pending reconciliation, and retains recovery polling", async () => {
+    let invalidate = () => {};
+    const stop = vi.fn(async () => undefined);
+    const gate = deferred<Set<string>>();
+    const { runtime, evaluator } = harness({
+      alertSyncIntervalMs: 15_000,
+      subscribeToAlertChanges: (callback) => { invalidate = callback; return stop; },
+    });
+    await runtime.start();
+    evaluator.refresh.mockImplementationOnce(() => gate.promise);
+    for (let index = 0; index < 20; index++) invalidate();
+    await vi.advanceTimersByTimeAsync(99);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(2);
+    invalidate();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(2);
+    gate.resolve(new Set(["#10"]));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(14_500);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(4);
+    await runtime.requestShutdown("SIGTERM");
+    expect(stop).toHaveBeenCalledOnce();
+    invalidate();
+    await vi.advanceTimersByTimeAsync(120);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(4);
   });
 
   it("recognizes newly created alerts on the default 15 second synchronization cadence", async () => {

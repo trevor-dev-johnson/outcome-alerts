@@ -1,4 +1,4 @@
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { RealtimePostgresChangesPayload, SupabaseClient } from "@supabase/supabase-js";
 import type { Bot } from "grammy";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Alert } from "@/lib/types";
@@ -413,6 +413,49 @@ describe("AlertEvaluator canary isolation", () => {
 });
 
 describe("AlertEvaluator delivery claims", () => {
+  it("reconciles every lifecycle event without re-reading for its own baseline checkpoints", async () => {
+    const current = alert();
+    const { evaluator } = setup(new FakeSupabase([current]));
+    const change = (eventType: "INSERT" | "UPDATE" | "DELETE", row: Partial<Alert>) => {
+      const payload = { eventType, new: eventType === "DELETE" ? {} : row, old: eventType === "DELETE" ? row : {} };
+      return payload as RealtimePostgresChangesPayload<Record<string, unknown>>;
+    };
+    expect(evaluator.needsRealtimeRefresh(change("INSERT", current))).toBe(true);
+    expect(evaluator.needsRealtimeRefresh(change("DELETE", { id: current.id }))).toBe(true);
+    await evaluator.refresh();
+    expect(evaluator.needsRealtimeRefresh(change("UPDATE", { ...current, last_observed_price: .42 }))).toBe(false);
+    expect(evaluator.needsRealtimeRefresh(change("UPDATE", { ...current, status: "disabled" }))).toBe(true);
+    expect(evaluator.needsRealtimeRefresh(change("UPDATE", { ...current, threshold: .68 }))).toBe(true);
+    expect(evaluator.needsRealtimeRefresh(change("UPDATE", { ...current, arm_generation: 2 }))).toBe(true);
+    expect(evaluator.needsRealtimeRefresh(change("DELETE", { id: current.id }))).toBe(true);
+  });
+
+  it("does not seed a new arm from a bootstrap observation before creation", async () => {
+    const current = alert({ created_at: new Date(1000).toISOString() });
+    const { evaluator, sendMessage } = setup(new FakeSupabase([current]), { requireFreshBaseline: true });
+    await evaluator.refresh();
+    await evaluator.onPrice("#10", .4, { quoteObservedAt: 999 });
+    await evaluator.onPrice("#10", .6, { quoteObservedAt: 1001 });
+    expect(sendMessage).not.toHaveBeenCalled();
+    await evaluator.onPrice("#10", .4, { quoteObservedAt: 1002 });
+    await evaluator.onPrice("#10", .6, { quoteObservedAt: 1003 });
+    expect(sendMessage).toHaveBeenCalledOnce();
+  });
+
+  it("seeds only the new arm and never delivers for a historical crossing", async () => {
+    const current = alert();
+    const { evaluator, sendMessage } = setup(new FakeSupabase([current]), { requireFreshBaseline: true });
+    const onArm = vi.fn();
+    await evaluator.refresh(onArm);
+    expect(onArm).toHaveBeenCalledOnce();
+    evaluator.seedActivationBaseline(current, 0.6);
+    await evaluator.drain();
+    expect(sendMessage).not.toHaveBeenCalled();
+    await evaluator.onPrice("#10", .4);
+    await evaluator.onPrice("#10", .6);
+    expect(sendMessage).toHaveBeenCalledOnce();
+  });
+
   it("detects a brief crossing for simultaneous alerts while baseline writes are blocked", async () => {
     const gate = deferred();
     const database = new FakeSupabase([
@@ -451,7 +494,7 @@ describe("AlertEvaluator delivery claims", () => {
     await evaluator.refresh();
     clock += 500;
     await evaluator.onPrice("#10", 0.6);
-    expect(console.info).toHaveBeenCalledWith("alert_loaded", { marketId: "1", createdToLoadMs: 20_000 });
+    expect(console.info).toHaveBeenCalledWith("alert_loaded", { marketId: "1", syncSource: "poll", createdToLoadMs: 20_000 });
     expect(console.info).toHaveBeenCalledWith("alert_baseline_observed", {
       marketId: "1", loadToBaselineMs: 30_500, alreadyAtThreshold: true,
     });

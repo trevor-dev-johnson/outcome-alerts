@@ -211,6 +211,26 @@ export class QualifiedMarketPipeline {
     };
   }
 
+  activationBaseline(coin: string, identity: string, armedAt: number) {
+    const marketId = this.marketIdByCoin.get(coin);
+    const market = marketId == null ? undefined : this.markets.get(marketId);
+    const now = this.now();
+    if (!market || market.identityKey !== identity || !marketIsOpen(market, now)) return null;
+    const continuity = this.alertContinuity.get(market.id);
+    if (!continuity || !Number.isFinite(armedAt) || continuity.latestSourceAt < armedAt
+      || now - continuity.latestSourceAt > MAX_BOOK_AGE_MS || !this.monitoredCoins.has(coin)) {
+      return { probability: null };
+    }
+    // The qualifying observation occurred after the arm's database timestamp
+    // and on the currently acknowledged stream. Seed only; never replay it.
+    const price = qualifyMarketPrice(market, this.quotes, now, { maxAgeMs: Number.POSITIVE_INFINITY });
+    return {
+      probability: price.quality === "qualified"
+        ? coin === market.yesCoin ? price.yesProbability : price.noProbability
+        : null,
+    };
+  }
+
   qualifiedMarkets() {
     return this.snapshotMarkets().filter((market) => market.priceQuality === "qualified");
   }

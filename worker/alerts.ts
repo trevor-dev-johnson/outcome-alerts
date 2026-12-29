@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { RealtimePostgresChangesPayload, SupabaseClient } from "@supabase/supabase-js";
 import type { Bot } from "grammy";
 import { didCrossThreshold } from "@/lib/alerts/evaluate";
 import type { Alert } from "@/lib/types";
@@ -11,6 +11,8 @@ import type { AlertContinuityBreak } from "./price-pipeline";
 
 const BASELINE_CHECKPOINT_MS = 5 * 60_000;
 const BASELINE_RETRY_COOLDOWN_MS = 30_000;
+
+export type AlertSyncSource = "startup" | "poll" | "realtime";
 
 interface AlertEvaluatorOptions {
   retry?: Partial<RetryOptions>;
@@ -109,7 +111,29 @@ export class AlertEvaluator {
       && row.arm_generation === alert.arm_generation && row.market_identity_key === alert.market_identity_key;
   }
 
-  async refresh() {
+  needsRealtimeRefresh(change: RealtimePostgresChangesPayload<Record<string, unknown>>) {
+    if (this.delivery.mode === "suspended" || this.shuttingDown) return false;
+    const row = change.eventType === "DELETE" ? change.old : change.new;
+    if (this.delivery.mode === "canary" && row.id !== this.delivery.alertId) return false;
+
+    // An event can arrive while an older SELECT is in flight. Even when the
+    // alert isn't in memory yet, reconcile inserts, deletes and inactive rows.
+    if (change.eventType !== "UPDATE" || row.status !== "active") return true;
+    const current = typeof row.id === "string" ? this.alerts.get(row.id) : undefined;
+    // Ignore the worker's own checkpoint writes. The database increments the
+    // arm for configuration changes, and canonical fields must still match.
+    return !current
+      || row.arm_generation !== current.arm_generation
+      || row.market_id !== current.market_id
+      || row.market_identity_key !== current.market_identity_key
+      || row.yes_coin !== current.yes_coin
+      || row.no_coin !== current.no_coin
+      || row.outcome !== current.outcome
+      || row.operator !== current.operator
+      || row.threshold !== current.threshold;
+  }
+
+  async refresh(onNewArm?: (alert: Alert) => void, syncSource: AlertSyncSource = "poll") {
     if (this.delivery.mode === "suspended") return new Set<string>();
     const data = await this.request("alerts_refresh", () => {
       const query = this.supabase.from("alerts").select("*").eq("status", "active");
@@ -129,6 +153,7 @@ export class AlertEvaluator {
     }
 
     const next = new Map<string, Alert>();
+    const newArms: Alert[] = [];
     const nextPersistedBaselines = new Map<string, number | null>();
     for (const alert of alerts) {
       if (claimedIds.has(alert.id)) continue;
@@ -147,11 +172,13 @@ export class AlertEvaluator {
         if (this.requireFreshBaseline || alert.last_observed_price == null) {
           const loadedAt = this.now();
           this.awaitingBaselineSince.set(alert.id, loadedAt);
+          if (alert.market_identity_key) newArms.push(alert);
           // updated_at may also reflect a checkpoint. Only report creation
           // lag for the initial arm, never infer re-arm time from it.
           const createdAt = Date.parse(alert.created_at);
           console.info("alert_loaded", {
             marketId: alert.market_id,
+            syncSource,
             createdToLoadMs: alert.arm_generation === 1 && Number.isFinite(createdAt) ? loadedAt - createdAt : null,
           });
         } else {
@@ -167,8 +194,18 @@ export class AlertEvaluator {
     this.persistedBaselines = nextPersistedBaselines;
     for (const id of this.lastCheckpoint.keys()) if (!next.has(id)) this.lastCheckpoint.delete(id);
     for (const id of this.nextBaselineAttempt.keys()) if (!next.has(id)) this.nextBaselineAttempt.delete(id);
+    for (const arm of newArms) onNewArm?.(arm);
     return new Set([...next.values()].filter((alert) => alert.market_identity_key)
       .map(coinFor).filter((coin): coin is string => Boolean(coin)));
+  }
+
+  seedActivationBaseline(arm: Alert, price: number) {
+    const active = this.alerts.get(arm.id);
+    if (active?.arm_generation !== arm.arm_generation || active.last_observed_price != null
+      || active.market_identity_key !== arm.market_identity_key) return;
+    const operation = this.evaluateOne(active, price, "new-qualified-segment");
+    this.inFlight.add(operation);
+    void operation.finally(() => this.inFlight.delete(operation));
   }
 
   async onPrice(coin: string, currentPrice: number, options: {
@@ -214,6 +251,8 @@ export class AlertEvaluator {
     const previousPrice = alert.last_observed_price;
     const loadedAt = this.awaitingBaselineSince.get(alert.id);
     if (previousPrice == null && loadedAt != null) {
+      const armedAt = Date.parse(alert.arm_generation === 1 ? alert.created_at : alert.updated_at);
+      if (quoteObservedAt != null && Number.isFinite(armedAt) && quoteObservedAt < armedAt) return;
       this.awaitingBaselineSince.delete(alert.id);
       console.info("alert_baseline_observed", {
         marketId: alert.market_id,
