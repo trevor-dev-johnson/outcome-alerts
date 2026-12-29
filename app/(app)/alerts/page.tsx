@@ -33,7 +33,7 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
     if (!market) return [];
     return [[alert.id, {
       category: market.category ?? null,
-      venue: market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : null,
+      venue: market.protocolNative ? "Hyperliquid" : market.venue ? formatVenueLabel(market.venue) : null,
       currentProbability: alert.outcome === "YES" ? market.yesPrice : market.noPrice,
       source: marketSnapshot.source,
     }]];

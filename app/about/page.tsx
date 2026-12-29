@@ -54,7 +54,7 @@ export default async function AboutPage() {
               oddsUp monitors Hyperliquid HIP-4 outcome markets and alerts you when the probabilities you care about move.
             </p>
             <div className={styles.intro}>
-              <p>Instead of repeatedly checking markets yourself, choose a market, set a probability threshold, and let oddsUp watch it for you.</p>
+              <p>Choose a market and set a target probability.</p>
               <p>When that threshold is crossed, oddsUp sends you a Telegram notification.</p>
             </div>
             <div className={styles.actions}>
@@ -66,14 +66,13 @@ export default async function AboutPage() {
           <section className={styles.section} aria-labelledby="what-is-oddsup">
             <h2 id="what-is-oddsup">What is oddsUp?</h2>
             <div className={styles.copy}>
-              <p>oddsUp is a real-time monitoring and alerting tool built specifically for active Hyperliquid HIP-4 outcome markets.</p>
-              <p>It lets you follow either the YES or NO side of a market and create a one-shot alert for when its probability crosses above or below the percentage you choose.</p>
+              <p>oddsUp tracks active outcome markets on Hyperliquid.</p>
+              <p>Set a one-time alert for when YES or NO crosses above or below your target.</p>
               <ul className={styles.examples}>
                 <li><span>YES</span> moves above 80%</li>
                 <li><span>NO</span> falls below 30%</li>
                 <li><span>YES</span> falls below 50%</li>
               </ul>
-              <p>oddsUp handles the continuous monitoring, so you do not have to keep refreshing market pages to see whether a crossing happened.</p>
             </div>
           </section>
 
@@ -90,9 +89,9 @@ export default async function AboutPage() {
             <h2 id="how-alerts-work">How oddsUp alerts work</h2>
             <div className={styles.copy}>
               <ol className={styles.steps}>
-                <li><span className="eyebrow">01 · Choose a market</span><h3>Follow an outcome</h3><p>Browse supported active HIP-4 markets and select one to follow.</p></li>
-                <li><span className="eyebrow">02 · Set your alert</span><h3>Define the crossing</h3><p>Choose YES or NO, above or below, and a probability threshold.</p></li>
-                <li><span className="eyebrow">03 · Get notified</span><h3>Connect Telegram</h3><p>oddsUp monitors the market and sends a Telegram message when the configured crossing occurs.</p></li>
+                <li><span className="eyebrow">01 · Choose a market</span><h3>Follow an outcome</h3><p>Choose an open market with a live price.</p></li>
+                <li><span className="eyebrow">02 · Set your alert</span><h3>Set a target</h3><p>Choose YES or NO, above or below, and a target probability.</p></li>
+                <li><span className="eyebrow">03 · Get notified</span><h3>Connect Telegram</h3><p>Get a Telegram message when the price crosses your target.</p></li>
               </ol>
               <p className={styles.caution}><strong>oddsUp is a monitoring tool. It does not make trading decisions for you.</strong> A notification tells you that your configured condition happened; it does not tell you whether you should trade.</p>
               <Link href="/markets" className={styles.textLink}>Browse supported markets <ArrowUpRight size={14} /></Link>

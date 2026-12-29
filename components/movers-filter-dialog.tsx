@@ -94,7 +94,7 @@ export function MoversFilterDialog({
           <select id="movers-dialog-venue" value={draftVenue} onChange={(event) => setDraftVenue(event.target.value)}>
             <option value="all">All venues</option>
             {venues.map((option) => <option value={option} key={option}>{formatVenueLabel(option)}</option>)}
-            {hasProtocolNativeMarkets && <option value={PROTOCOL_NATIVE_VENUE_FILTER}>Protocol-native</option>}
+            {hasProtocolNativeMarkets && <option value={PROTOCOL_NATIVE_VENUE_FILTER}>Hyperliquid</option>}
             {hasUnknownVenueMarkets && <option value={MISSING_VENUE_FILTER}>Unknown venue</option>}
           </select>
         </label>

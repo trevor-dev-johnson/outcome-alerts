@@ -143,7 +143,7 @@ function MoverTrend({
 }
 
 function marketType(mover: Mover) {
-  if (mover.protocolNative) return "Protocol native";
+  if (mover.protocolNative) return "Hyperliquid";
   return mover.venue ? formatVenueLabel(mover.venue) : "Venue unavailable";
 }
 
@@ -228,7 +228,7 @@ export function MoversResults({
 
   return <>
     <header className="lab-page-heading movers-lab-heading">
-      <div><h1>Movers</h1><p>Find the biggest shifts in market probability.</p></div>
+      <div><h1>Movers</h1></div>
       <nav className="mover-windows" aria-label="Movement timeframe">
         {MOVER_WINDOWS.map((value) => <Link key={value} href={moversHref(value, filters)} aria-current={selectedWindow === value ? "page" : undefined}>{value}</Link>)}
       </nav>
@@ -251,7 +251,6 @@ export function MoversResults({
           </> : <p className="movers-highlight-empty">No matching {highlightDirection === "up" ? "rising" : "falling"} markets.</p>}
         </section>)}
       </div>
-      <p className="movers-highlight-note">Highlights reflect search, category, venue and minimum movement; both directions remain visible.</p>
     </>}
 
     <section className="movers-controls" aria-label="Mover filters">
@@ -287,25 +286,24 @@ export function MoversResults({
       <h2>{presentation.title}</h2>
       <p>{presentation.description}</p>
     </section> : <>
-      {snapshot.state === "updating" && <p className="movers-note" role="status">Observations from {freshnessLabel(snapshot.fetchedAt)} are shown while the live snapshot refreshes. They are not current prices.</p>}
-      {snapshot.state === "last-known" && <p className="movers-note" role="status">Last known results from {freshnessLabel(snapshot.fetchedAt)}. Live prices are temporarily unavailable, so these probabilities are not current.</p>}
+      {snapshot.state === "updating" && <p className="movers-note" role="status">Updating · Last-known prices from {freshnessLabel(snapshot.fetchedAt)}</p>}
+      {snapshot.state === "last-known" && <p className="movers-note" role="status">Last-known prices · {freshnessLabel(snapshot.fetchedAt)}</p>}
 
       <div className="movers-results-summary">
         <span aria-live="polite">{visibleMovers.length} {visibleMovers.length === 1 ? "market" : "markets"} · {selectedWindow} movement</span>
-        <span>Ranked by absolute change · pp</span>
+        <span>Largest moves first · pp</span>
       </div>
-      {snapshot.insufficientHistoryCount > 0 && <p className="movers-collecting-note">{snapshot.insufficientHistoryCount} collecting a {windowLabel(selectedWindow)} baseline</p>}
+      {snapshot.insufficientHistoryCount > 0 && <p className="movers-collecting-note">Waiting for {windowLabel(selectedWindow)} history · {snapshot.insufficientHistoryCount} {snapshot.insufficientHistoryCount === 1 ? "market" : "markets"}</p>}
 
       {filtersActive && visibleMovers.length === 0 ? <section className="movers-search-empty" aria-live="polite">
-        <h2>No Movers match the selected filters</h2>
-        <p>Try another search, category, venue, direction, or minimum movement.</p>
+        <h2>No markets match these filters</h2>
         <button className="btn btn-quiet" type="button" onClick={resetFilters}>Reset filters</button>
       </section> : <section className="movers-list" data-state={snapshot.state} aria-label={`${selectedWindow} market movers`}>
         <div className="movers-list-head" aria-hidden="true"><span>Rank</span><span>Market</span><span>YES probability</span><span>Trend ({selectedWindow})</span><span>Change</span><span>Alert</span></div>
         {visibleMovers.map((mover) => <article className={`mover-card mover-card-${mover.direction}`} key={mover.marketId}>
           <span className="mover-rank">#{rankByMarketId.get(mover.marketId)}</span>
           <div className="mover-market-copy">
-            <p className="mover-context"><span className="mover-rank-mobile">#{rankByMarketId.get(mover.marketId)} · </span><span>{mover.category ?? "HIP-4"} · {marketType(mover)}</span></p>
+            <p className="mover-context"><span className="mover-rank-mobile">#{rankByMarketId.get(mover.marketId)} · </span><span>{mover.category ?? "Outcome market"} · {marketType(mover)}</span></p>
             <Link className="mover-market-link" href={`/markets/${encodeURIComponent(mover.marketId)}`}>{mover.marketName}</Link>
             <p className={`mover-volume ${mover.volume24hUsd == null ? "mover-volume-unavailable" : ""}`}>{formatMoverVolume24hUsd(mover.volume24hUsd)}</p>
           </div>
@@ -322,7 +320,7 @@ export function MoversResults({
           </div>
         </article>)}
       </section>}
-      <p className="movers-method-note">Changes are percentage points, not relative returns. Trends appear only for trustworthy, timeframe-matched observations.</p>
+      <p className="movers-method-note">pp = percentage points.</p>
     </>}
   </>;
 }

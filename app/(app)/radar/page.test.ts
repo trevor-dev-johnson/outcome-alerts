@@ -27,7 +27,7 @@ describe("Radar page", () => {
     vi.stubEnv("RADAR_PUBLIC_ENABLED", "");
     const html = renderToStaticMarkup(await RadarPage());
     expect(html).toContain("Coming Soon");
-    expect(html).toContain("Never miss a major odds move.");
+    expect(html).toContain("Radar is coming soon");
     expect(html).toContain("/alerts");
     expect(html).not.toContain("Your follows");
     expect(mocks.markets).not.toHaveBeenCalled();
@@ -36,7 +36,7 @@ describe("Radar page", () => {
   it("is private/noindex, labels sampled behavior, and never pretends preview can save", async () => {
     const html = renderToStaticMarkup(await RadarPage());
     expect(metadata.robots.index).toBe(false);
-    expect(html).toContain("disabled"); expect(html).toContain("Local preview");
+    expect(html).toContain("disabled"); expect(html).toContain("Follows can’t be saved in preview.");
     expect(html).toContain("/settings"); expect(html).toContain("five minutes");
     expect(mocks.client).not.toHaveBeenCalled();
   });

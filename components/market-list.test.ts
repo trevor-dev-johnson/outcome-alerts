@@ -103,7 +103,7 @@ describe("Markets Terminal table", () => {
     expect(html).toContain("<table");
     expect(html).toMatch(/Market<\/th><th[^>]*>YES<\/th><th[^>]*>NO<\/th><th[^>]*>24h change<\/th><th[^>]*>24h volume<\/th><th[^>]*>Alert<\/th>/);
     expect(html).toContain("Will Detroit Pistons beat Boston Celtics?");
-    expect(html).toContain("Sports · Outcome (out)");
+    expect(html).toContain("Sports · Outcome");
     expect(html).toContain('href="/markets/42"');
     expect(html).toContain('href="/markets/42#alert-configuration"');
     expect(html).toContain('aria-label="Set alert for Will Detroit Pistons beat Boston Celtics?"');
@@ -161,7 +161,7 @@ describe("Markets Hybrid list", () => {
       },
     }));
 
-    expect(html).toContain("Sports · Outcome (out)");
+    expect(html).toContain("Sports · Outcome");
     expect(html).toContain("Will Detroit Pistons beat Boston Celtics?");
     expect(html).toContain("$24.8K vol");
     expect(html).toContain('href="/markets/42"');
@@ -497,10 +497,10 @@ describe("market discovery filters", () => {
 
 describe("HIP-4 venue labels", () => {
   it("labels only verified venue codes and preserves unknown codes", () => {
-    expect(formatVenueLabel("out")).toBe("Outcome (out)");
-    expect(formatVenueLabel("skew")).toBe("Skew (skew)");
-    expect(formatVenueLabel("txyz")).toBe("trade[XYZ] (txyz)");
-    expect(formatVenueLabel("fox")).toBe("FOX (fox)");
+    expect(formatVenueLabel("out")).toBe("Outcome");
+    expect(formatVenueLabel("skew")).toBe("Skew");
+    expect(formatVenueLabel("txyz")).toBe("trade[XYZ]");
+    expect(formatVenueLabel("fox")).toBe("FOX");
     expect(formatVenueLabel("fix")).toBe("fix");
     expect(formatVenueLabel("future-venue")).toBe("future-venue");
   });

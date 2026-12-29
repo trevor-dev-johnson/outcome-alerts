@@ -28,7 +28,7 @@ export async function createAlert(_: AlertFormState, formData: FormData): Promis
   const viewer = await getViewer();
   if (!viewer) return { error: "Sign in to create an alert.", needsAuth: true };
   if (viewer.preview) return {
-    success: "Preview alert created locally. Configure Supabase to persist it.",
+    success: "Preview only. This alert won’t be saved.",
     alertId: "preview-alert",
     needsTelegram: true,
   };
@@ -39,7 +39,7 @@ export async function createAlert(_: AlertFormState, formData: FormData): Promis
   const currentPrice = value.outcome === "YES" ? market?.yesPrice : market?.noPrice;
   if (!isMarketSnapshotUsable(snapshot) || !market?.identityKey || currentPrice == null
     || (market.closesAt != null && Date.parse(market.closesAt) <= Date.now())) {
-    return { error: "This market’s authoritative identity or current price is unavailable. Refresh and try again." };
+    return { error: "Alerts require an open market with a live price." };
   }
   const { data: alert, error } = await supabase.from("alerts").insert({
     user_id: viewer.id, market_id: market.id, market_identity_key: market.identityKey,
@@ -56,7 +56,7 @@ export async function createAlert(_: AlertFormState, formData: FormData): Promis
   revalidatePath("/alerts");
   return {
     success: profile?.telegram_chat_id
-      ? "Alert saved. Telegram will notify you on a future qualified crossing."
+      ? "Alert saved. Telegram will notify you when a live price crosses your target."
       : "Alert saved. Connect Telegram to receive future alerts.",
     alertId: alert.id,
     needsTelegram: !profile?.telegram_chat_id,

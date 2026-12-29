@@ -51,13 +51,13 @@ export function formatObservedAt(value: string | null | undefined) {
 
 export const MOVER_STATE_LABELS: Record<MoversSnapshot["state"], string> = {
   live: "Live",
-  updating: "Updating from observed data",
+  updating: "Updating",
   "last-known": "Last known",
   collecting: "Collecting 24h history",
-  stale: "Stale — unavailable",
+  stale: "Prices out of date",
   "upstream-error": "Market feed unavailable",
-  unavailable: "Movement data unavailable",
-  empty: "No eligible markets",
+  unavailable: "History unavailable",
+  empty: "No markets with price history",
 };
 
 export function canPresentMovers(snapshot: MoversSnapshot | null) {

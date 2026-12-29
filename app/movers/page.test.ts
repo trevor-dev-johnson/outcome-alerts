@@ -63,7 +63,7 @@ describe("Movers public navigation", () => {
     const html = renderToStaticMarkup(page);
 
     expect(html).toContain('data-authenticated="false"');
-    expect(html).toContain("1 collecting a 5-minute baseline");
+    expect(html).toContain("Waiting for 5-minute history · 1 market");
     expect(html).not.toContain("collecting 5m history");
   });
 
@@ -253,7 +253,7 @@ describe("Movers public navigation", () => {
     expect(html).not.toContain("BTC");
     expect(html).toContain("window=1h&amp;q=NFL&amp;category=Sports&amp;venue=skew");
     expect(html).toContain('aria-pressed="true">Sports');
-    expect(html).toContain('<option value="skew" selected="">Skew (skew)</option>');
+    expect(html).toContain('<option value="skew" selected="">Skew</option>');
   });
 
   it("shows a clearable no-results state without changing freshness or alert rules", async () => {
@@ -271,9 +271,9 @@ describe("Movers public navigation", () => {
     const html = renderToStaticMarkup(page);
 
     expect(html).toContain("0 markets · 5m movement");
-    expect(html).toContain("No Movers match the selected filters");
+    expect(html).toContain("No markets match these filters");
     expect(html).toContain("Reset filters");
-    expect(html).toContain("Last known results");
+    expect(html).toContain("Last-known prices");
     expect(html).not.toContain("Set alert");
   });
 
@@ -307,7 +307,7 @@ describe("Movers public navigation", () => {
     const html = renderToStaticMarkup(page);
 
     expect(html).toContain('aria-pressed="true">Sports');
-    expect(html).toContain('<option value="out" selected="">Outcome (out)</option>');
+    expect(html).toContain('<option value="out" selected="">Outcome</option>');
     expect(html).toContain("window=1h&amp;category=Sports&amp;venue=out");
     expect(html).toContain("Movers unavailable");
   });
@@ -325,7 +325,7 @@ describe("Movers public navigation", () => {
     const html = renderToStaticMarkup(page);
 
     expect(html).toContain("Updating");
-    expect(html).toContain("They are not current prices.");
+    expect(html).toContain("Updating · Last-known prices from");
     expect(html).not.toContain("Set alert");
     expect(html).not.toContain("alert-configuration");
   });
@@ -343,7 +343,7 @@ describe("Movers public navigation", () => {
     const html = renderToStaticMarkup(page);
 
     expect(html).toContain("Last known");
-    expect(html).toContain("Live prices are temporarily unavailable");
+    expect(html).toContain("Last-known prices");
     expect(html).toContain("12:00:00 PM UTC");
     expect(html).toContain("Will the test market resolve YES?");
     expect(html).not.toContain("Set alert");

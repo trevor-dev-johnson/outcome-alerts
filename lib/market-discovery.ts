@@ -28,10 +28,10 @@ export const DEFAULT_MARKET_FILTER_OPTIONS: MarketFilterOptions = {
 };
 
 const VERIFIED_VENUE_LABELS: Record<string, string> = {
-  fox: "FOX (fox)",
-  out: "Outcome (out)",
-  skew: "Skew (skew)",
-  txyz: "trade[XYZ] (txyz)",
+  fox: "FOX",
+  out: "Outcome",
+  skew: "Skew",
+  txyz: "trade[XYZ]",
 };
 
 export function formatVenueLabel(venue: string) {

@@ -52,7 +52,7 @@ describe("SettingsPage UI states", () => {
     expect(errorHtml).toContain("Could not disconnect Telegram. Please try again.");
     expect(errorHtml).toContain('role="alert"');
     const connectHtml = renderToStaticMarkup(await SettingsPage({ searchParams: Promise.resolve({ connect: "telegram" }) }));
-    expect(connectHtml).toContain("Your alert is saved. Connect Telegram to receive future alerts.");
+    expect(connectHtml).toContain("Alert saved. Connect Telegram for future alerts.");
     expect(connectHtml).toContain('role="status"');
     expect(connectHtml).toContain("settings-row-focus");
   });
@@ -60,8 +60,8 @@ describe("SettingsPage UI states", () => {
   it("keeps mutation-capable controls disabled in isolated preview mode", async () => {
     mocks.getViewer.mockResolvedValue({ id: "preview-user", email: "preview@oddsup.local", preview: true });
     const html = renderToStaticMarkup(await SettingsPage({ searchParams: Promise.resolve({}) }));
-    expect(html).toContain("Local preview account");
-    expect(html).toContain("Telegram connection is disabled in preview mode");
+    expect(html).toContain("Preview account");
+    expect(html).toContain("Telegram is unavailable in preview.");
     expect(html).toContain("disabled");
   });
 });

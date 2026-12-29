@@ -92,12 +92,12 @@ function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketCont
       <div><span>Target</span><strong>{formatProbability(alert.threshold)}</strong></div>
     </div>
 
-    {legacy && <div className="alert-state-note">This legacy alert is not monitored. {context?.legacyMarket === "listed"
-      ? <>If this is still the outcome you want, <Link href={`${marketHref}#alert-configuration`}>create a new alert on the current market</Link>.</>
+    {legacy && <div className="alert-state-note">This saved alert is no longer monitored. {context?.legacyMarket === "listed"
+      ? <><Link href={`${marketHref}#alert-configuration`}>Create a new alert for this market</Link>.</>
       : <>{context?.legacyMarket === "unlisted" ? "The original market has closed or is no longer listed. " : ""}<Link href="/markets">Choose an open market</Link> to create a new alert.</>}</div>}
     {!legacy && alert.status === "active" && <div className="alert-state-note">
       {targetPosition == null
-        ? "Probability unavailable. Evaluation waits for a qualified price."
+        ? "Waiting for a live price."
         : targetPosition.direction === "at"
           ? "At target"
           : `${(targetPosition.distance * 100).toFixed(1)} pp ${targetPosition.direction} target`}

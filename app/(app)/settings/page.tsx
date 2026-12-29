@@ -13,22 +13,22 @@ type SettingsContentProps = {
 };
 
 export function SettingsContent({ connected, email, preview, telegramConfigured, telegramUsername, params = {} }: SettingsContentProps) {
-  return <main className="app-main"><div className="shell"><header className="lab-page-heading settings-lab-heading"><div><h1>Settings</h1><p>Manage notifications and your workspace.</p></div></header>
-    {params.error && <div className="notice danger" role="alert">{params.error === "telegram-disconnect" ? "Could not disconnect Telegram. Please try again." : "Could not start the Telegram connection. Check the server configuration and try again."}</div>}
-    {params.connect === "telegram" && !connected && telegramConfigured && <div className="notice signal" role="status">Your alert is saved. Connect Telegram to receive future alerts.</div>}
-    {params.connect === "telegram" && !connected && !telegramConfigured && <div className="notice danger" role="alert">Your alert is saved, but Telegram delivery is still being configured. It will appear here as soon as the bot is ready.</div>}
+  return <main className="app-main"><div className="shell"><header className="lab-page-heading settings-lab-heading"><div><h1>Settings</h1></div></header>
+    {params.error && <div className="notice danger" role="alert">{params.error === "telegram-disconnect" ? "Could not disconnect Telegram. Please try again." : "Could not connect Telegram. Try again."}</div>}
+    {params.connect === "telegram" && !connected && telegramConfigured && <div className="notice signal" role="status">Alert saved. Connect Telegram for future alerts.</div>}
+    {params.connect === "telegram" && !connected && !telegramConfigured && <div className="notice danger" role="alert">Alert saved. Telegram is unavailable right now.</div>}
     <div className="settings-layout"><div className="settings-stack">
       <section className={`settings-card ${params.connect === "telegram" && !connected ? "settings-row-focus" : ""}`}>
-        <div className="settings-card-heading"><span className="telegram-icon"><Send size={20} aria-hidden="true"/></span><div><h2>Telegram notifications</h2><p>Receive threshold alerts in Telegram.</p></div></div>
-        <div className="settings-connection"><div><span>Connection status</span><strong className={connected ? "signal" : "muted"}><i />{connected ? "Connected" : "Not connected"}</strong><p>{connected ? (telegramUsername ? `@${telegramUsername}` : "Telegram account linked") : "Connect Telegram to receive alerts"}</p></div>
+        <div className="settings-card-heading"><span className="telegram-icon"><Send size={20} aria-hidden="true"/></span><div><h2>Telegram notifications</h2></div></div>
+        <div className="settings-connection"><div><span>Connection status</span><strong className={connected ? "signal" : "muted"}><i />{connected ? "Connected" : "Not connected"}</strong>{connected && telegramUsername && <p>@{telegramUsername}</p>}</div>
           {connected ? <form action={disconnectTelegram}><button className="btn btn-quiet"><Unplug size={14} aria-hidden="true"/> Disconnect</button></form> : <form action={connectTelegram}><button className="btn btn-primary" disabled={preview || !telegramConfigured}><Send size={14} aria-hidden="true"/> {telegramConfigured ? "Connect Telegram" : "Setup pending"}</button></form>}
         </div>
-        {preview && <div className="notice" role="status">Telegram connection is disabled in preview mode. Add isolated local credentials to verify the connection flow.</div>}
+        {preview && <div className="notice" role="status">Telegram is unavailable in preview.</div>}
       </section>
-      <section className="settings-card"><div className="settings-card-heading"><span><ShieldCheck size={20} aria-hidden="true"/></span><div><h2>Account</h2><p>Your authenticated workspace session.</p></div></div><div className="settings-account"><div><span>Signed in as</span><strong>{email}</strong><p>{preview ? "Local preview account" : "Passwordless magic-link account"}</p></div><form action={signOut}><button className="btn btn-quiet"><LogOut size={14} aria-hidden="true"/> Sign out</button></form></div></section>
+      <section className="settings-card"><div className="settings-card-heading"><span><ShieldCheck size={20} aria-hidden="true"/></span><div><h2>Account</h2></div></div><div className="settings-account"><div><span>Signed in as</span><strong>{email}</strong>{preview && <p>Preview account</p>}</div><form action={signOut}><button className="btn btn-quiet"><LogOut size={14} aria-hidden="true"/> Sign out</button></form></div></section>
     </div><aside className="settings-aside">
-      <section><BellRing size={20} aria-hidden="true"/><h2>Alert delivery</h2><p>Telegram notifications require a future crossing based on a qualified price. Earlier crossings are never replayed.</p></section>
-      <section><KeyRound size={20} aria-hidden="true"/><h2>Secure access</h2><p>oddsUp uses passwordless, single-use magic links. Sign out when you finish on a shared device.</p></section>
+      <section><BellRing size={20} aria-hidden="true"/><h2>Alert delivery</h2><p>Telegram alerts are sent only for new crossings of a live price.</p></section>
+      <section><KeyRound size={20} aria-hidden="true"/><h2>Secure access</h2><p>Sign-in links work once. Sign out when using a shared device.</p></section>
     </aside></div>
   </div></main>;
 }

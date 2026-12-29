@@ -118,10 +118,10 @@ describe("public market alert handoff", () => {
     expect(html).toContain('data-market-source="live"');
     expect(html).not.toContain("Trade on Hyperliquid");
     expect(html).not.toContain("app.hyperliquid.xyz/trade");
-    expect(html).toContain("Live midpoint prices from Hyperliquid");
+    expect(html).toContain("Live prices");
     expect(html).toContain('<div class="detail-volume"><span>24h volume</span><strong>$248K</strong></div>');
     expect(html).not.toContain("$248K 24h volume");
-    expect(html).toContain("Probability history");
+    expect(html).toContain("YES probability history");
     expect(html).toContain("Actual YES probability observations over the previous 24 hours");
     expect(mocks.alertForm).not.toHaveBeenCalled();
   });
@@ -186,11 +186,10 @@ describe("public market alert handoff", () => {
     const page = await MarketDetailPage({ params: Promise.resolve({ id: market.id }) });
     const html = renderToStaticMarkup(page);
 
-    expect(html).toContain("Historical data unavailable");
-    expect(html).toContain("Trustworthy 24-hour observations are not available");
+    expect(html).toContain("24h history unavailable");
     expect(html).not.toContain("5m");
     expect(html).not.toContain("7d");
-    expect(html).toContain("Last known midpoint prices from Hyperliquid");
+    expect(html).toContain("Last-known prices");
     expect(html).toContain('data-market-source="stale"');
   });
 });

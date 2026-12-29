@@ -30,11 +30,11 @@ export default async function RadarPage() {
   const names = new Map(markets.map((m) => [m.id, m.name]));
   const categories = [...new Set(markets.flatMap(radarCategories))].sort();
   return <main className="app-main"><div className="shell">
-    <header className="page-head"><div><span className="eyebrow">Sampled probability monitoring</span><h1>Radar</h1></div><p className="muted">Follow markets and verified leagues. Keep your existing one-shot alerts unchanged.</p></header>
+    <header className="page-head"><div><h1>Radar</h1></div></header>
     <div className="notice">Radar delivery is disabled by default and requires separate operator approval. Saving a follow is not a delivery guarantee. Maximum 20 follows; at most one notification per follow per hour and six per account per hour.</div>
     {!profile?.telegram_chat_id && <p className="notice"><Link href="/settings">Connect Telegram in Settings</Link> before receiving Radar notifications.</p>}
-    {viewer.preview && <p className="notice">Local preview: sign-in and database configuration are required to save follows.</p>}
-    {unavailable && <p className="notice danger">Radar storage is unavailable. Existing alerts are unaffected.</p>}
+    {viewer.preview && <p className="notice">Follows can’t be saved in preview.</p>}
+    {unavailable && <p className="notice danger">Radar follows are unavailable.</p>}
     {snapshot.source !== "live" && <p className="notice">Market data is updating. New follows are temporarily unavailable.</p>}
     <div className={styles.layout}>
       <RadarCreateForm markets={markets.map(({ id, name }) => ({ id, name }))} categories={categories} disabled={viewer.preview || unavailable || snapshot.source !== "live"} />
@@ -43,7 +43,7 @@ export default async function RadarPage() {
         {subscriptions.map((s) => <article className={styles.follow} key={s.id}>
           <h3>{s.target_kind === "category" ? `${s.target} markets` : names.get(s.target) ?? `Market #${s.target}`}</h3>
           <p>{s.threshold_points} pp · {s.window_name} · {s.paused ? "Paused" : "Following"}</p>
-          <p className="muted">Signals require fresh observations at both ends of the window. No backfill or catch-up delivery.</p>
+          <p className="muted">Radar sends notifications for new moves only.</p>
           {s.target_kind === "market" && <Link href={`/markets/${encodeURIComponent(s.target)}`}>View market ↗</Link>}
           <RadarManageForm subscription={s} />
         </article>)}
@@ -57,9 +57,8 @@ function RadarComingSoon() {
     <section className={styles.comingSoon} aria-labelledby="radar-coming-soon-title">
       <div className={styles.comingCopy}>
         <span className={styles.status}>Coming Soon</span>
-        <p className="eyebrow">Proactive market monitoring</p>
-        <h1 id="radar-coming-soon-title">Never miss a major odds move.</h1>
-        <p className={styles.lede}>Radar will automatically watch HIP-4 markets and notify you when probabilities move significantly.</p>
+        <h1 id="radar-coming-soon-title">Radar is coming soon</h1>
+        <p className={styles.lede}>Follow big changes in market probabilities.</p>
         <ul className={styles.capabilities} aria-label="Planned Radar capabilities">
           <li>Follow individual markets</li>
           <li>Monitor NBA and NFL categories</li>

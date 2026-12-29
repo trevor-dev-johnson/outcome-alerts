@@ -65,14 +65,14 @@ export function AlertsDashboard({ alerts, connected, marketContext, initialFilte
   const emptyTitle = search ? "No matching alerts" : `No ${filter === "all" ? "" : `${filter} `}alerts`;
 
   return <>
-    <header className="lab-page-heading alerts-lab-heading"><div><h1>My alerts</h1><p>Your markets. Your signals.</p></div><Link href="/markets" className="btn btn-primary"><Plus size={16} aria-hidden="true"/>New alert</Link></header>
+    <header className="lab-page-heading alerts-lab-heading"><div><h1>My alerts</h1></div><Link href="/markets" className="btn btn-primary"><Plus size={16} aria-hidden="true"/>New alert</Link></header>
 
     <section className="alert-overview" aria-label="Alert overview">
       {stats.map(({ id, label, description, Icon }) => <button key={id} type="button" onClick={() => setFilter(id)} aria-pressed={filter === id}><span>{label}<Icon size={16} aria-hidden="true" /></span><strong>{counts[id]}</strong><small>{description}</small></button>)}
     </section>
 
     <section className="alert-channel" aria-labelledby="alert-channel-title">
-      <div><span className="alert-channel-icon"><Send size={20} aria-hidden="true" /></span><div><h2 id="alert-channel-title">Telegram notifications</h2><p>Your alert delivery channel</p></div></div>
+      <div><span className="alert-channel-icon"><Send size={20} aria-hidden="true" /></span><div><h2 id="alert-channel-title">Telegram notifications</h2></div></div>
       <div><span className="alert-channel-status"><i aria-hidden="true" />{connected ? "Connected" : "Not connected"}</span><Link href="/settings">Manage</Link></div>
     </section>
 
@@ -89,7 +89,7 @@ export function AlertsDashboard({ alerts, connected, marketContext, initialFilte
 
     {visible.length > 0
       ? <AlertList alerts={visible} marketContext={marketContext}/>
-      : <div className="alerts-empty"><span className="alerts-empty-icon"><BellOff size={23} aria-hidden="true" /></span><h2>{emptyTitle}</h2><p>{search ? "Try a different search." : "Discover a market and set your target probability."}</p>{search
+      : <div className="alerts-empty"><span className="alerts-empty-icon"><BellOff size={23} aria-hidden="true" /></span><h2>{emptyTitle}</h2><p>{search ? "Try a different search." : "Choose a market to set an alert."}</p>{search
         ? <button type="button" onClick={() => setSearch("")}>Clear search</button>
         : <Link href="/markets">Explore markets</Link>}</div>}
   </>;

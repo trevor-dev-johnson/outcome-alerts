@@ -27,7 +27,7 @@ function makeAlert(overrides: Partial<Alert> = {}): Alert {
 }
 
 const marketContext: AlertMarketContextByAlert = {
-  "alert-1": { category: "Sports", venue: "Outcome (out)", currentProbability: 0.66, source: "live" },
+  "alert-1": { category: "Sports", venue: "Outcome", currentProbability: 0.66, source: "live" },
 };
 
 describe("AlertList", () => {
@@ -35,7 +35,7 @@ describe("AlertList", () => {
     const html = renderToStaticMarkup(createElement(AlertList, { alerts: [makeAlert()], marketContext }));
 
     expect(html).toContain("Will Boston beat New York?");
-    expect(html).toContain("Sports · Outcome (out)");
+    expect(html).toContain("Sports · Outcome");
     expect(html).toContain("YES");
     expect(html).toContain("Crosses above 70.0%");
     expect(html).toContain("Current probability");
@@ -82,7 +82,7 @@ describe("AlertList", () => {
 
   it("does not present preview fallback prices as genuine current data", () => {
     const alert = makeAlert();
-    const probability = getAlertDisplayProbability(alert, { category: "Crypto", venue: "Outcome (out)", currentProbability: 0.9, source: "preview" });
+    const probability = getAlertDisplayProbability(alert, { category: "Crypto", venue: "Outcome", currentProbability: 0.9, source: "preview" });
     expect(probability).toEqual({ label: "Last observed", value: 0.64 });
   });
 
@@ -111,7 +111,7 @@ describe("AlertList", () => {
       marketContext: { "alert-1": { category: null, venue: null, currentProbability: null, source: "live", legacyMarket: "listed" } },
     }));
     expect(html).toContain('href="/markets/42#alert-configuration"');
-    expect(html).toContain("create a new alert on the current market");
+    expect(html).toContain("Create a new alert for this market");
     expect(html).toContain("Delete");
   });
 });

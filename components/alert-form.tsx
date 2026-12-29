@@ -59,8 +59,8 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
     setDismissedAlertId(state.alertId ?? null);
   };
   return <aside className="form-panel alert-form-panel" id="alert-configuration" aria-labelledby="alert-configuration-title">
-    <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2 id="alert-configuration-title">Monitor this market</h2></div>
-    <p className="alert-panel-copy">Get a Telegram alert when the qualified probability crosses your threshold.</p>
+    <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2 id="alert-configuration-title">Create an alert</h2></div>
+    <p className="alert-panel-copy">Get a Telegram alert the next time the price crosses your target.</p>
     <form action={action} aria-busy={pending}>
       <input type="hidden" name="marketId" value={market.id} />
       <fieldset className="field alert-fieldset"><legend className="field-label">Outcome</legend><div className="alert-outcome-options">
@@ -77,14 +77,13 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
       {state.error && <p className="message danger" id="alert-form-message" role="alert">{state.error}</p>}
       {state.needsAuth && <Link className="btn btn-quiet" href={`/login?next=${encodeURIComponent(`/markets/${market.id}`)}`}>Sign in to continue</Link>}
       {state.success && <p className="message" role="status">{state.success}</p>}
-      <button className="btn btn-primary" disabled={pending || !thresholdValid}><BellRing size={15} aria-hidden="true" />{pending ? "Arming…" : "Create alert"}</button>
+      <button className="btn btn-primary" disabled={pending || !thresholdValid}><BellRing size={15} aria-hidden="true" />{pending ? "Saving…" : "Create alert"}</button>
     </form>
     {showTelegramPrompt && <dialog ref={dialogRef} className="telegram-prompt" aria-labelledby="telegram-prompt-title" aria-describedby="telegram-prompt-description" onCancel={(event) => { event.preventDefault(); dismissTelegramPrompt(); }}>
         <button ref={closeRef} className="modal-close" type="button" aria-label="Close" onClick={dismissTelegramPrompt}><X size={17}/></button>
         <span className="telegram-icon"><Send size={19} aria-hidden="true" /></span>
-        <p className="eyebrow">One step left</p>
-        <h2 id="telegram-prompt-title">Where should we send it?</h2>
-        <p id="telegram-prompt-description">Your alert is saved. Connect Telegram to receive future alerts.</p>
+        <h2 id="telegram-prompt-title">Connect Telegram</h2>
+        <p id="telegram-prompt-description">Alert saved. Connect Telegram for future alerts.</p>
         <div className="modal-actions">
           <Link href="/settings?connect=telegram" className="btn btn-primary"><Send size={14} aria-hidden="true" /> Connect Telegram</Link>
           <button className="btn btn-quiet" type="button" onClick={dismissTelegramPrompt}>Not now</button>

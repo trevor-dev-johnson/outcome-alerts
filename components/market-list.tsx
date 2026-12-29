@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
-import { Bell, Info, LayoutGrid, Rows3, Table2, X } from "lucide-react";
+import { Bell, Info, LayoutGrid, Rows3, Table2 } from "lucide-react";
 import { MarketFilterControls, type MarketSort } from "@/components/market-filter-controls";
 import { MarketSearchField } from "@/components/market-search-field";
 import { MarketSparkline } from "@/components/market-sparkline";
@@ -163,7 +163,7 @@ export function MarketTerminalTable({
             <div className="market-terminal-copy">
               <Link href={`/markets/${market.id}`} className="market-terminal-title">{market.name}</Link>
               <span className="market-terminal-meta">
-                {market.category ?? "HIP-4"} · {market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}
+                {market.category ?? "Outcome market"}{market.protocolNative ? " · Hyperliquid" : market.venue ? ` · ${formatVenueLabel(market.venue)}` : ""}
               </span>
             </div>
           </td>
@@ -201,7 +201,7 @@ export function MarketHybridList({
     {markets.map((market) => <article className="market-hybrid-row" key={market.id}>
       <div className="market-hybrid-copy">
         <p className="market-hybrid-meta">
-          {market.category ?? "HIP-4"} · {market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}
+          {market.category ?? "Outcome market"}{market.protocolNative ? " · Hyperliquid" : market.venue ? ` · ${formatVenueLabel(market.venue)}` : ""}
         </p>
         <h2 className="market-hybrid-title">
           <Link href={`/markets/${market.id}`}>{market.name}</Link>
@@ -264,16 +264,9 @@ export function MarketList({
   const [venue, setVenue] = useState(DEFAULT_MARKET_DISCOVERY_OPTIONS.venue);
   const [sort, setSort] = useState<MarketSort>(DEFAULT_MARKET_DISCOVERY_OPTIONS.sort);
   const [view, setView] = useState<"grid" | "table" | "hybrid">("hybrid");
-  const [showIntro, setShowIntro] = useState(true);
   const priceHelpId = useId();
   const [priceHelpPinned, setPriceHelpPinned] = useState(false);
   const [priceHelpHovered, setPriceHelpHovered] = useState(false);
-  useEffect(() => {
-    const frame = window.requestAnimationFrame(() => {
-      setShowIntro(window.localStorage.getItem("oddsup-markets-intro") !== "dismissed");
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, []);
   useEffect(() => {
     const refresh = async () => {
       try {
@@ -347,13 +340,7 @@ export function MarketList({
     ["hybrid", "Hybrid", Rows3],
   ] as const;
   return <>
-    {showIntro && <section className="lab-welcome" aria-labelledby="markets-welcome-title">
-      <button type="button" aria-label="Dismiss welcome message" onClick={() => { window.localStorage.setItem("oddsup-markets-intro", "dismissed"); setShowIntro(false); }}><X size={17} aria-hidden="true" /></button>
-      <h2 id="markets-welcome-title">Welcome to oddsUp.</h2>
-      <p>Explore Hyperliquid outcome markets, see which probabilities are moving, and save thresholds for the levels that matter to you.</p>
-      <strong>Browse freely. No account needed.</strong>
-    </section>}
-    <header className="lab-page-heading"><div><h1>Markets</h1><p>Discover and monitor outcome markets.</p></div><div className="lab-view-switcher" aria-label="Market layout">
+    <header className="lab-page-heading"><div><h1>Markets</h1></div><div className="lab-view-switcher" aria-label="Market layout">
       {views.map(([id, label, Icon]) => <button type="button" key={id} aria-pressed={view === id} aria-label={`${label} layout`} title={label} onClick={() => setView(id)}><Icon size={15} aria-hidden="true" /><span>{label}</span></button>)}
     </div></header>
     <section className="lab-market-overview" aria-label="Market overview">
@@ -395,8 +382,8 @@ export function MarketList({
       />
       <div className="market-filter-summary"><span role="status" aria-live="polite">{visible.length} matching {visible.length === 1 ? "market" : "markets"}</span>{filtersActive && <button type="button" className="market-filter-reset" onClick={resetFilters}>Reset filters</button>}</div>
     </section>
-    {source === "preview" && <div className="notice">Preview data is shown while live Hyperliquid outcome metadata is unavailable.</div>}
-    {source === "stale" && <div className="notice">Last known prices are shown while live Hyperliquid data refreshes.</div>}
+    {source === "preview" && <div className="notice">Showing preview data. Live prices are unavailable.</div>}
+    {source === "stale" && <div className="notice">Showing last-known prices.</div>}
     <div className={`market-list market-list-${view}`}>
       {view === "table" && visible.length > 0 && <MarketTerminalTable
         markets={visible}
@@ -408,7 +395,7 @@ export function MarketList({
         sparkline24hByMarket={source === "live" ? sparkline24hByMarket : {}}
       />}
       {view === "grid" && visible.map((market) => <article className="market-card market-card-grid" key={market.id}>
-        <div className="market-grid-meta"><span>{market.category ?? "HIP-4"}</span><span>{market.protocolNative ? "Protocol native" : market.venue ? formatVenueLabel(market.venue) : "Venue unavailable"}</span></div>
+        <div className="market-grid-meta"><span>{market.category ?? "Outcome market"}</span>{market.protocolNative ? <span>Hyperliquid</span> : market.venue ? <span>{formatVenueLabel(market.venue)}</span> : null}</div>
         <h2 className="market-grid-title"><Link href={`/markets/${market.id}`}>{market.name}</Link></h2>
         <div className="market-grid-primary-row">
           <div className="market-grid-yes" aria-label={`Current YES probability for ${market.name}`}><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div>

@@ -88,10 +88,10 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
       ? ArrowDownRight
       : ArrowRight;
   const marketType = market.protocolNative
-    ? "Protocol native"
+    ? "Hyperliquid"
     : market.venue
       ? formatVenueLabel(market.venue)
-      : "Venue unavailable";
+      : null;
   const probabilityLabel = snapshot.source === "live" ? "YES probability" : "Last known YES probability";
 
   return <ProductShell
@@ -102,7 +102,7 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
     <main className="app-main detail-main" id="main"><div className="detail-shell">
       <Link href="/markets" className="detail-back"><ArrowLeft size={15} /> Back to markets</Link>
       <header className="lab-detail-title">
-        <p>{market.category ?? "HIP-4"} · {marketType}</p>
+        <p>{market.category ?? "Outcome market"}{marketType && ` · ${marketType}`}</p>
         <h1>{market.name}</h1>
       </header>
       <div className="lab-detail-grid"><div className="lab-detail-main">
@@ -112,19 +112,18 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
             <div className="detail-volume"><span>24h volume</span><strong>{formatVolume24hUsd(market.volume24hUsd)}</strong></div>
           </div>
           {series && movement ? <div className="detail-history">
-            <div className="detail-history-head"><div><h2>Probability history</h2><p>Actual YES observations</p></div><span>24h</span></div>
+            <div className="detail-history-head"><div><h2>YES probability history</h2></div><span>24h</span></div>
             <MarketHistoryChart series={series} movement={movement} />
-          </div> : <div className="history-unavailable" role="status"><p>24h probability history</p><h2>Historical data unavailable</h2><p>Trustworthy 24-hour observations are not available for this market, so no chart is shown.</p></div>}
+          </div> : <div className="history-unavailable" role="status"><h2>24h history unavailable</h2></div>}
         </section>
         <div className="lab-outcome-prices" aria-label={`Current probabilities for ${market.name}`}><div><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div><div><span>NO</span><strong>{formatProbability(market.noPrice)}</strong></div></div>
         {market.yesPrice != null && market.noPrice != null
-          ? <p className="detail-meta">{snapshot.source === "live" ? "Live" : "Last known"} midpoint prices from Hyperliquid. These probabilities passed the qualification checks.</p>
-          : <p className="notice" role="status">This market is present in the live catalog, but its probability is unavailable because the current observed order books have not passed every qualification check.</p>}
+          ? <p className="detail-meta">{snapshot.source === "live" ? "Live prices" : "Last-known prices"}</p>
+          : <p className="notice" role="status">Live prices are unavailable for this market.</p>}
       </div>{viewer
         ? <AlertForm market={market} telegramConnected={Boolean(profile?.telegram_chat_id)} />
         : <aside className="form-panel alert-form-panel" id="alert-configuration">
-            <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2>Monitor this market</h2></div>
-            <p className="alert-panel-copy">Sign in to save a probability crossing.</p>
+            <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2>Create an alert</h2></div>
             <Link className="btn btn-primary" href={loginHref}>Sign in to create alert</Link>
           </aside>}
       </div>
