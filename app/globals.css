@@ -671,6 +671,8 @@ a { color: inherit; text-decoration: none; }
 .market-grid-movement-down { color:var(--negative); }
 .market-grid-movement-flat { color:var(--text-secondary); }
 .market-grid-movement-unavailable { color:var(--text-muted); font-weight:400; }
+.market-history-help { padding:0; border:0; background:transparent; color:inherit; font:inherit; cursor:help; }
+.market-history-tooltip { position:fixed; z-index:25; width:192px; padding:6px 8px; border:1px solid var(--border); border-radius:8px; background:var(--surface-raised); color:var(--foreground); font-size:12px; line-height:1.45; text-align:start; white-space:normal; }
 .market-sparkline { width:96px; height:36px; flex:none; overflow:visible; }
 .market-sparkline-up { color:var(--positive); }
 .market-sparkline-down { color:var(--negative); }

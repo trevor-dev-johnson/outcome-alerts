@@ -134,7 +134,9 @@ describe("Markets Terminal table", () => {
     expect(html).toContain("−1.4 pp");
     expect(html).toContain("0.0 pp");
     expect(html).toContain("$0");
-    expect(html.match(/Unavailable/g)).toHaveLength(3);
+    expect(html.match(/>Unavailable</g)).toHaveLength(2);
+    expect(html).toMatch(/aria-describedby="[^"]+">24h —<\/button>/);
+    expect(html).toMatch(/role="tooltip"[^>]*hidden="">Not enough price history yet\.<\/span>/);
     expect(html).toContain("market-terminal-movement-up");
     expect(html).toContain("market-terminal-movement-down");
     expect(html).toContain("market-terminal-movement-flat");
@@ -199,7 +201,9 @@ describe("Markets Hybrid list", () => {
     expect(html).toContain("24h +8.4 pp");
     expect(html).toContain("24h −2.1 pp");
     expect(html).toContain("24h 0.0 pp");
-    expect(html).toContain("24h unavailable");
+    expect(html).toMatch(/aria-describedby="[^"]+">24h —<\/button>/);
+    expect(html).toContain("Not enough price history yet.");
+    expect(html).not.toContain("24h unavailable");
     expect(html).toContain("$0 vol");
     expect(html).toContain("Volume unavailable");
     expect(html.match(/class="market-sparkline/g)).toHaveLength(3);

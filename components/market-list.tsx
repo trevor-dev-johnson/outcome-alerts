@@ -111,30 +111,75 @@ function marketProbabilityWidth(market: Market) {
   return market.yesPrice == null ? 0 : Math.max(0, Math.min(100, market.yesPrice * 100));
 }
 
-function MarketMovementIndicator({ movement }: { movement?: MarketMovement24h }) {
-  const available = movement && Number.isFinite(movement.deltaPoints);
-  const state = available ? movement.direction : "unavailable";
-  return <span
-    className={`market-grid-movement market-grid-movement-${state}`}
-    aria-label={describeMarketMovement24h(movement)}
+function MarketHistoryUnavailable({ className }: { className: string }) {
+  const tooltipId = useId();
+  const [position, setPosition] = useState<{ left: number; top: number; above: boolean } | null>(null);
+  const open = position !== null;
+
+  function show(trigger: HTMLElement) {
+    const bounds = trigger.getBoundingClientRect();
+    const above = window.innerHeight - bounds.bottom < 56;
+    setPosition({
+      left: Math.max(8, Math.min(bounds.right - 192, window.innerWidth - 200)),
+      top: above ? bounds.top : bounds.bottom,
+      above,
+    });
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setPosition(null);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+    };
+  }, [open]);
+
+  return <span className={className}
+    onPointerEnter={(event) => {
+      if (event.pointerType === "mouse") show(event.currentTarget);
+    }}
+    onPointerLeave={(event) => {
+      if (event.pointerType === "mouse" && !event.currentTarget.contains(document.activeElement)) {
+        setPosition(null);
+      }
+    }}
   >
-    {formatMarketMovement24h(movement)}
+    <button className="market-history-help" type="button"
+      aria-label={describeMarketMovement24h(undefined)}
+      aria-describedby={tooltipId}
+      onFocus={(event) => show(event.currentTarget)}
+      onClick={(event) => show(event.currentTarget)}
+      onBlur={() => setPosition(null)}
+    >24h —</button>
+    <span id={tooltipId} role="tooltip" className="market-history-tooltip" hidden={!open}
+      style={position ? {
+        left: position.left,
+        top: position.top,
+        transform: position.above ? "translateY(-100%)" : undefined,
+      } : undefined}
+    >Not enough price history yet.</span>
   </span>;
 }
 
-function formatTerminalMovement24h(movement: MarketMovement24h | undefined) {
-  const formatted = formatMarketMovement24h(movement);
-  return formatted === "24h unavailable" ? "Unavailable" : formatted.replace(/^24h /, "");
-}
+function MarketMovementIndicator({ movement, terminal = false }: { movement?: MarketMovement24h; terminal?: boolean }) {
+  const className = terminal ? "market-terminal-movement" : "market-grid-movement";
+  if (!movement || !Number.isFinite(movement.deltaPoints)) {
+    return <MarketHistoryUnavailable className={`${className} ${className}-unavailable`} />;
+  }
 
-function MarketTerminalMovement({ movement }: { movement?: MarketMovement24h }) {
-  const available = movement && Number.isFinite(movement.deltaPoints);
-  const state = available ? movement.direction : "unavailable";
-  return <span
-    className={`market-terminal-movement market-terminal-movement-${state}`}
+  const label = formatMarketMovement24h(movement);
+  return <span className={`${className} ${className}-${movement.direction}`}
     aria-label={describeMarketMovement24h(movement)}
   >
-    {formatTerminalMovement24h(movement)}
+    {terminal ? label.replace(/^24h /, "") : label}
   </span>;
 }
 
@@ -170,7 +215,7 @@ export function MarketTerminalTable({
           <td className="market-terminal-probability market-terminal-probability-yes">{formatProbability(market.yesPrice)}</td>
           <td className="market-terminal-probability market-terminal-probability-no">{formatProbability(market.noPrice)}</td>
           <td className="market-terminal-change">
-            <MarketTerminalMovement movement={movement24hByMarket[market.id]} />
+            <MarketMovementIndicator movement={movement24hByMarket[market.id]} terminal />
           </td>
           <td className={`market-terminal-volume ${
             typeof market.volume24hUsd === "number" && Number.isFinite(market.volume24hUsd) && market.volume24hUsd >= 0
