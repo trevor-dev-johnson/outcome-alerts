@@ -331,7 +331,6 @@ export function MarketList({
     setPriceHelpPinned(false);
     setPriceHelpHovered(false);
   };
-  const categoryCount = new Set(markets.map((market) => market.category).filter(Boolean)).size;
   const qualifiedPriceCount = markets.filter((market) => market.priceQuality === "qualified"
     && market.yesPrice != null && market.noPrice != null).length;
   const views = [
@@ -340,28 +339,32 @@ export function MarketList({
     ["hybrid", "Hybrid", Rows3],
   ] as const;
   return <>
-    <header className="lab-page-heading"><div><h1>Markets</h1></div><div className="lab-view-switcher" aria-label="Market layout">
-      {views.map(([id, label, Icon]) => <button type="button" key={id} aria-pressed={view === id} aria-label={`${label} layout`} title={label} onClick={() => setView(id)}><Icon size={15} aria-hidden="true" /><span>{label}</span></button>)}
-    </div></header>
-    <section className="lab-market-overview" aria-label="Market overview">
-      <div><span>Markets</span><strong>{markets.length}</strong></div>
-      <div><span>24h volume</span><strong>{formatVolume24hUsd(volume24hUsd)}</strong></div>
-      <div><span>Categories</span><strong>{categoryCount}</strong></div>
-    </section>
-    <div className="market-price-summary">
-      <span role="status">{markets.length} markets · {source === "live" ? qualifiedPriceCount : 0} live prices</span>
-      <div onPointerEnter={(event) => { if (event.pointerType === "mouse") setPriceHelpHovered(true); }}
-        onPointerLeave={() => setPriceHelpHovered(false)}>
-        <button type="button" className="market-price-help" aria-label="About live prices"
-          aria-expanded={priceHelpVisible} aria-controls={priceHelpId}
-          aria-describedby={priceHelpVisible ? priceHelpId : undefined}
-          onClick={() => { if (priceHelpPinned) closePriceHelp(); else setPriceHelpPinned(true); }}
-          onBlur={closePriceHelp} onKeyDown={(event) => { if (event.key === "Escape") closePriceHelp(); }}>
-          <Info size={15} aria-hidden="true" />
-        </button>
-        <p id={priceHelpId} role="tooltip" className="market-price-tooltip" hidden={!priceHelpVisible}>
-          Live prices come from order books that pass price checks. A dash means the current price is unavailable.
-        </p>
+    <header className="lab-page-heading markets-heading">
+      <h1>Markets</h1>
+      <div className="markets-heading-volume">
+        <span>24h volume</span>
+        <strong>{formatVolume24hUsd(volume24hUsd)}</strong>
+      </div>
+    </header>
+    <div className="markets-toolbar">
+      <div className="market-price-summary">
+        <span role="status">{markets.length} markets · {source === "live" ? qualifiedPriceCount : 0} live prices</span>
+        <div onPointerEnter={(event) => { if (event.pointerType === "mouse") setPriceHelpHovered(true); }}
+          onPointerLeave={() => setPriceHelpHovered(false)}>
+          <button type="button" className="market-price-help" aria-label="About live prices"
+            aria-expanded={priceHelpVisible} aria-controls={priceHelpId}
+            aria-describedby={priceHelpVisible ? priceHelpId : undefined}
+            onClick={() => { if (priceHelpPinned) closePriceHelp(); else setPriceHelpPinned(true); }}
+            onBlur={closePriceHelp} onKeyDown={(event) => { if (event.key === "Escape") closePriceHelp(); }}>
+            <Info size={15} aria-hidden="true" />
+          </button>
+          <p id={priceHelpId} role="tooltip" className="market-price-tooltip" hidden={!priceHelpVisible}>
+            Live prices come from order books that pass price checks. A dash means the current price is unavailable.
+          </p>
+        </div>
+      </div>
+      <div className="lab-view-switcher" role="group" aria-label="Market layout">
+        {views.map(([id, label, Icon]) => <button type="button" key={id} aria-pressed={view === id} aria-label={`${label} layout`} title={label} onClick={() => setView(id)}><Icon size={15} aria-hidden="true" /><span>{label}</span></button>)}
       </div>
     </div>
     <section className="market-discovery" aria-label="Market discovery filters">
