@@ -111,68 +111,13 @@ function marketProbabilityWidth(market: Market) {
   return market.yesPrice == null ? 0 : Math.max(0, Math.min(100, market.yesPrice * 100));
 }
 
-function MarketHistoryUnavailable({ className }: { className: string }) {
-  const tooltipId = useId();
-  const [position, setPosition] = useState<{ left: number; top: number; above: boolean } | null>(null);
-  const open = position !== null;
-
-  function show(trigger: HTMLElement) {
-    const bounds = trigger.getBoundingClientRect();
-    const above = window.innerHeight - bounds.bottom < 56;
-    setPosition({
-      left: Math.max(8, Math.min(bounds.right - 192, window.innerWidth - 200)),
-      top: above ? bounds.top : bounds.bottom,
-      above,
-    });
-  }
-
-  useEffect(() => {
-    if (!open) return;
-    const close = () => setPosition(null);
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") close();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    window.addEventListener("scroll", close, true);
-    window.addEventListener("resize", close);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("scroll", close, true);
-      window.removeEventListener("resize", close);
-    };
-  }, [open]);
-
-  return <span className={className}
-    onPointerEnter={(event) => {
-      if (event.pointerType === "mouse") show(event.currentTarget);
-    }}
-    onPointerLeave={(event) => {
-      if (event.pointerType === "mouse" && !event.currentTarget.contains(document.activeElement)) {
-        setPosition(null);
-      }
-    }}
-  >
-    <button className="market-history-help" type="button"
-      aria-label={describeMarketMovement24h(undefined)}
-      aria-describedby={tooltipId}
-      onFocus={(event) => show(event.currentTarget)}
-      onClick={(event) => show(event.currentTarget)}
-      onBlur={() => setPosition(null)}
-    >24h —</button>
-    <span id={tooltipId} role="tooltip" className="market-history-tooltip" hidden={!open}
-      style={position ? {
-        left: position.left,
-        top: position.top,
-        transform: position.above ? "translateY(-100%)" : undefined,
-      } : undefined}
-    >Not enough price history yet.</span>
-  </span>;
-}
-
 function MarketMovementIndicator({ movement, terminal = false }: { movement?: MarketMovement24h; terminal?: boolean }) {
   const className = terminal ? "market-terminal-movement" : "market-grid-movement";
   if (!movement || !Number.isFinite(movement.deltaPoints)) {
-    return <MarketHistoryUnavailable className={`${className} ${className}-unavailable`} />;
+    return terminal
+      ? <span className="market-terminal-movement market-terminal-movement-unavailable"
+          aria-label={describeMarketMovement24h(undefined)}>—</span>
+      : null;
   }
 
   const label = formatMarketMovement24h(movement);
@@ -404,7 +349,8 @@ export function MarketList({
             <Info size={15} aria-hidden="true" />
           </button>
           <p id={priceHelpId} role="tooltip" className="market-price-tooltip" hidden={!priceHelpVisible}>
-            Live prices come from order books that pass price checks. A dash means the current price is unavailable.
+            Live prices come from order books that pass price checks. A dash in a price means the price is unavailable.
+            When there isn’t enough price history yet, 24h movement is hidden in Grid and Hybrid and shown as a dash in Terminal.
           </p>
         </div>
       </div>
