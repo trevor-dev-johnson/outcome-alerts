@@ -153,9 +153,10 @@ export class WorkerRuntime {
   private updateStreamCoins() {
     if (!this.acceptingWork) return;
     const catalog = this.options.catalogCoins();
-    const coins = new Set([...this.alertCoins].filter((coin) => catalog.has(coin)));
+    const watched = new Set([...this.alertCoins].filter((coin) => catalog.has(coin)));
+    const coins = new Set(watched);
     for (const coin of catalog) coins.add(coin);
-    this.stream.setCoins(coins);
+    this.stream.setCoins(coins, watched);
   }
 
   private async shutdown(signal: ShutdownReason) {

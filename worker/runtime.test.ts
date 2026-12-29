@@ -29,6 +29,7 @@ function harness(options: {
   botStart?: () => Promise<void>;
   deliveryMode?: AlertDeliveryMode;
   catalogCoins?: () => ReadonlySet<string>;
+  alertSyncIntervalMs?: number;
 } = {}) {
   const polling = deferred<void>();
   const evaluator = {
@@ -52,7 +53,7 @@ function harness(options: {
   const health = healthHarness();
   const lease = { holderId: "lease-holder", acquire: vi.fn(async () => true), renew: vi.fn(async () => true), release: vi.fn(async () => undefined) };
   const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
-    alertSyncIntervalMs: 30_000,
+    alertSyncIntervalMs: options.alertSyncIntervalMs ?? 30_000,
     historyIntervalMs: 300_000,
     shutdownTimeoutMs: 20_000,
     deliveryMode: options.deliveryMode ?? "active",
@@ -80,6 +81,22 @@ afterEach(() => {
 });
 
 describe("WorkerRuntime graceful shutdown", () => {
+  it("recognizes newly created alerts on the default 15 second synchronization cadence", async () => {
+    const watched = new Set<string>();
+    const { runtime, stream, evaluator } = harness({
+      refresh: async () => new Set(watched),
+      alertSyncIntervalMs: 15_000,
+    });
+    await runtime.start();
+    watched.add("#11");
+    await vi.advanceTimersByTimeAsync(14_999);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(evaluator.refresh).toHaveBeenCalledTimes(2);
+    expect(stream.setCoins).toHaveBeenLastCalledWith(new Set(["#11", "#10"]), watched);
+    await runtime.requestShutdown("SIGTERM");
+  });
+
   it("keeps active alert subscriptions inside the authoritative catalog across refreshes", async () => {
     let catalog = new Set(["#10", "#11", "#20", "#21"]);
     const { runtime, evaluator, stream } = harness({
@@ -90,11 +107,12 @@ describe("WorkerRuntime graceful shutdown", () => {
 
     expect(evaluator.refresh).toHaveBeenCalledTimes(1);
     expect([...(stream.setCoins.mock.lastCall?.[0] ?? [])]).toEqual(["#20", "#10", "#11", "#21"]);
+    expect(stream.setCoins.mock.lastCall?.[1]).toEqual(new Set(["#20"]));
     expect(stream.setCoins.mock.calls.every(([coins]) => !coins.has("#811390") && !coins.has("#811360"))).toBe(true);
 
     catalog = new Set(["#10", "#11"]);
     await vi.advanceTimersByTimeAsync(300_000);
-    expect(stream.setCoins).toHaveBeenLastCalledWith(catalog);
+    expect(stream.setCoins).toHaveBeenLastCalledWith(catalog, new Set());
     await runtime.requestShutdown("SIGTERM");
   });
 
@@ -108,7 +126,7 @@ describe("WorkerRuntime graceful shutdown", () => {
       },
     });
     await runtime.start();
-    expect(stream.setCoins).toHaveBeenLastCalledWith(new Set());
+    expect(stream.setCoins).toHaveBeenLastCalledWith(new Set(), new Set());
     await runtime.requestShutdown("SIGTERM");
   });
 
@@ -222,7 +240,7 @@ describe("WorkerRuntime graceful shutdown", () => {
     await runtime.start();
     expect(evaluator.refresh).not.toHaveBeenCalled();
     expect(history.record).toHaveBeenCalledTimes(1);
-    expect(stream.setCoins).toHaveBeenCalledWith(new Set(["#530530", "#530531"]));
+    expect(stream.setCoins).toHaveBeenCalledWith(new Set(["#530530", "#530531"]), expect.any(Set));
     expect(stream.start).toHaveBeenCalledTimes(1);
     await runtime.requestShutdown("SIGTERM");
   });

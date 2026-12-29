@@ -40,9 +40,9 @@ describe("alert delivery mode", () => {
 });
 
 describe("alert synchronization interval", () => {
-  it("defaults subscription and claim-state synchronization to 30 seconds", () => {
-    expect(DEFAULT_ALERT_SYNC_INTERVAL_MS).toBe(30_000);
-    expect(getAlertSyncInterval(undefined)).toBe(30_000);
+  it("defaults subscription and claim-state synchronization to 15 seconds", () => {
+    expect(DEFAULT_ALERT_SYNC_INTERVAL_MS).toBe(15_000);
+    expect(getAlertSyncInterval(undefined)).toBe(15_000);
   });
 
   it("continues to honor an explicit deployment override", () => {
@@ -50,11 +50,11 @@ describe("alert synchronization interval", () => {
   });
 
   it("prevents malformed or unbounded overrides from creating a hot loop", () => {
-    expect(getAlertSyncInterval("")).toBe(30_000);
-    expect(getAlertSyncInterval("not-a-number")).toBe(30_000);
-    expect(getAlertSyncInterval("0")).toBe(30_000);
-    expect(getAlertSyncInterval("4999")).toBe(30_000);
-    expect(getAlertSyncInterval("300001")).toBe(30_000);
+    expect(getAlertSyncInterval("")).toBe(15_000);
+    expect(getAlertSyncInterval("not-a-number")).toBe(15_000);
+    expect(getAlertSyncInterval("0")).toBe(15_000);
+    expect(getAlertSyncInterval("4999")).toBe(15_000);
+    expect(getAlertSyncInterval("300001")).toBe(15_000);
   });
 });
 

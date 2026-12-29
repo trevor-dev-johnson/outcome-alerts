@@ -31,7 +31,7 @@ export function classifyTelegramSendFailure(error: unknown) {
 
 export async function sendAlert(bot: Bot, chatId: string, alert: Alert, currentPrice: number) {
   const direction = alert.operator === "above" ? "above" : "below";
-  const text = ["🚨 oddsup alert", "", alert.market_name, "", `${alert.outcome} crossed ${direction} ${formatProbability(alert.threshold)}.`, `Current probability: ${formatProbability(currentPrice)}`].join("\n");
+  const text = ["🚨 oddsup alert", "", alert.market_name, "", `${alert.outcome} crossed ${direction} ${formatProbability(alert.threshold)}.`, `At crossing: ${formatProbability(currentPrice)}`].join("\n");
   if (!/^(0|[1-9]\d*)$/.test(alert.market_id) || !Number.isSafeInteger(Number(alert.market_id))) {
     await bot.api.sendMessage(chatId, text);
     return;

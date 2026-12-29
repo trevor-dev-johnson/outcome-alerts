@@ -413,6 +413,72 @@ describe("AlertEvaluator canary isolation", () => {
 });
 
 describe("AlertEvaluator delivery claims", () => {
+  it("detects a brief crossing for simultaneous alerts while baseline writes are blocked", async () => {
+    const gate = deferred();
+    const database = new FakeSupabase([
+      alert({ last_observed_price: null }),
+      alert({ id: "alert-2", last_observed_price: null }),
+    ]);
+    const rpc = database.rpc.bind(database);
+    vi.spyOn(database, "rpc").mockImplementation(async (name, params) => {
+      if (name === "checkpoint_alert_baseline_with_worker_lease") await gate.promise;
+      return rpc(name, params);
+    });
+    const { evaluator, sendMessage } = setup(database, { requireFreshBaseline: true });
+    await evaluator.refresh();
+    const baseline = evaluator.onPrice("#10", 0.4);
+    const crossing = evaluator.onPrice("#10", 0.6);
+    const reversal = evaluator.onPrice("#10", 0.4);
+    const nextCrossing = evaluator.onPrice("#10", 0.62);
+    await Promise.all([crossing, reversal, nextCrossing]);
+
+    expect(sendMessage).toHaveBeenCalledTimes(2);
+    expect(database.claimCalls).toBe(2);
+    expect([...database.claims.values()].map((claim) => claim.crossingPrice)).toEqual([0.6, 0.6]);
+    expect([...database.claims.values()].every((claim) => claim.completed)).toBe(true);
+    gate.resolve();
+    await baseline;
+    expect(database.alerts.every((item) => item.status === "triggered")).toBe(true);
+  });
+
+  it("measures time to the first qualified baseline across refreshes without firing retroactively", async () => {
+    let clock = 20_000;
+    const { evaluator, sendMessage } = setup(new FakeSupabase([alert()]), {
+      now: () => clock, requireFreshBaseline: true,
+    });
+    await evaluator.refresh();
+    clock += 30_000;
+    await evaluator.refresh();
+    clock += 500;
+    await evaluator.onPrice("#10", 0.6);
+    expect(console.info).toHaveBeenCalledWith("alert_loaded", { marketId: "1", createdToLoadMs: 20_000 });
+    expect(console.info).toHaveBeenCalledWith("alert_baseline_observed", {
+      marketId: "1", loadToBaselineMs: 30_500, alreadyAtThreshold: true,
+    });
+    expect(sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("separates quote age, claim time and Telegram acceptance from database completion", async () => {
+    let clock = 100_000;
+    const database = new FakeSupabase([alert()]);
+    const rpc = database.rpc.bind(database);
+    vi.spyOn(database, "rpc").mockImplementation(async (name, params) => {
+      clock += name.startsWith("claim_") ? 120 : 900;
+      return rpc(name, params);
+    });
+    const { evaluator } = setup(database, {
+      now: () => clock,
+      sendMessage: async () => { clock += 260; return { message_id: 1 }; },
+    });
+    await evaluator.refresh();
+    await evaluator.onPrice("#10", 0.6, { quoteObservedAt: clock - 45, quoteReceivedAt: clock - 3 });
+    expect(console.info).toHaveBeenCalledWith("alert_telegram_accepted", {
+      marketId: "1", sequence: 1, quoteAgeMs: 45, receiptToDetectionMs: 3, claimMs: 120,
+      preSendMs: 0, telegramMs: 260, detectionToAcceptanceMs: 380,
+    });
+    expect(console.info).toHaveBeenCalledWith("alert_triggered", { sequence: 1, marketId: "1", completionMs: 900 });
+  });
+
   it("ignores legacy alerts and observations for a different recurring-market identity", async () => {
     const database = new FakeSupabase([
       alert({ id: "legacy", market_identity_key: null, yes_coin: null, no_coin: null }),
@@ -460,7 +526,7 @@ describe("AlertEvaluator delivery claims", () => {
       evaluator.onPrice("#10", 0.62),
     ]);
 
-    expect(database.claimCalls).toBe(3);
+    expect(database.claimCalls).toBe(1);
     expect(database.claims.size).toBe(1);
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(sendMessage).toHaveBeenCalledWith("123456", expect.any(String), {

@@ -34,10 +34,14 @@ function isAtOrPastThreshold(alert: Alert, price: number) {
 
 export class AlertEvaluator {
   private alerts = new Map<string, Alert>();
+  private awaitingBaselineSince = new Map<string, number>();
   private persistedBaselines = new Map<string, number | null>();
   private lastCheckpoint = new Map<string, number>();
   private nextBaselineAttempt = new Map<string, number>();
   private inFlight = new Set<Promise<void>>();
+  private readonly claiming = new Set<string>();
+  private readonly checkpointing = new Set<string>();
+  private deliverySequence = 0;
   private shuttingDown = false;
   private readonly retry: RetryOptions;
   private readonly baselineCheckpointMs: number;
@@ -140,11 +144,25 @@ export class AlertEvaluator {
       });
       nextPersistedBaselines.set(alert.id, alert.last_observed_price);
       if (!sameGeneration) {
+        if (this.requireFreshBaseline || alert.last_observed_price == null) {
+          const loadedAt = this.now();
+          this.awaitingBaselineSince.set(alert.id, loadedAt);
+          // updated_at may also reflect a checkpoint. Only report creation
+          // lag for the initial arm, never infer re-arm time from it.
+          const createdAt = Date.parse(alert.created_at);
+          console.info("alert_loaded", {
+            marketId: alert.market_id,
+            createdToLoadMs: alert.arm_generation === 1 && Number.isFinite(createdAt) ? loadedAt - createdAt : null,
+          });
+        } else {
+          this.awaitingBaselineSince.delete(alert.id);
+        }
         this.lastCheckpoint.set(alert.id, alert.last_observed_price == null ? 0 : this.now());
         this.nextBaselineAttempt.delete(alert.id);
       }
     }
 
+    for (const id of this.awaitingBaselineSince.keys()) if (!next.has(id)) this.awaitingBaselineSince.delete(id);
     this.alerts = next;
     this.persistedBaselines = nextPersistedBaselines;
     for (const id of this.lastCheckpoint.keys()) if (!next.has(id)) this.lastCheckpoint.delete(id);
@@ -154,6 +172,8 @@ export class AlertEvaluator {
   }
 
   async onPrice(coin: string, currentPrice: number, options: {
+    quoteObservedAt?: number;
+    quoteReceivedAt?: number;
     allowCrossing?: boolean;
     alertContinuityBreak?: AlertContinuityBreak | null;
     marketIdentityKey?: string;
@@ -165,7 +185,8 @@ export class AlertEvaluator {
       this.canEvaluate(alert) && alert.market_identity_key === marketIdentityKey && coinFor(alert) === coin);
     const operation = Promise.allSettled(
       matching.map((alert) => this.evaluateOne(alert, currentPrice,
-        options.alertContinuityBreak ?? (options.allowCrossing === false ? "continuity-break" : null))),
+        options.alertContinuityBreak ?? (options.allowCrossing === false ? "continuity-break" : null),
+        options.quoteObservedAt, options.quoteReceivedAt)),
     ).then(() => undefined);
     this.inFlight.add(operation);
     try { await operation; }
@@ -184,9 +205,22 @@ export class AlertEvaluator {
     alert: Alert,
     currentPrice: number,
     continuityBreak: AlertContinuityBreak | "continuity-break" | null,
+    quoteObservedAt?: number,
+    quoteReceivedAt?: number,
   ) {
     if (this.shuttingDown || !this.canEvaluate(alert)) return;
+    const arm = `${alert.id}:${alert.arm_generation}`;
+    if (this.claiming.has(arm)) return;
     const previousPrice = alert.last_observed_price;
+    const loadedAt = this.awaitingBaselineSince.get(alert.id);
+    if (previousPrice == null && loadedAt != null) {
+      this.awaitingBaselineSince.delete(alert.id);
+      console.info("alert_baseline_observed", {
+        marketId: alert.market_id,
+        loadToBaselineMs: this.now() - loadedAt,
+        alreadyAtThreshold: isAtOrPastThreshold(alert, currentPrice),
+      });
+    }
     const crossed = didCrossThreshold({ operator: alert.operator, previousPrice, currentPrice, threshold: alert.threshold });
 
     if (continuityBreak && crossed) {
@@ -196,6 +230,12 @@ export class AlertEvaluator {
     }
 
     if (crossed && !continuityBreak) {
+      this.claiming.add(arm);
+      const sequence = ++this.deliverySequence;
+      const detectedAt = this.now();
+      const quoteAgeMs = quoteObservedAt != null && Number.isFinite(quoteObservedAt)
+        ? detectedAt - quoteObservedAt : null;
+      const receiptToDetectionMs = quoteReceivedAt == null ? null : detectedAt - quoteReceivedAt;
       const claimId = this.createClaimId();
       let phase: "claim" | "telegram" | "completion" = "claim";
       try {
@@ -216,8 +256,9 @@ export class AlertEvaluator {
         });
 
         if (chatId != null) {
-          this.alerts.delete(alert.id);
-          console.info("alert_delivery_claimed");
+          this.removeCurrentArm(alert);
+          const claimedAt = this.now();
+          console.info("alert_delivery_claimed", { sequence, marketId: alert.market_id, quoteAgeMs, claimMs: claimedAt - detectedAt });
           if (this.delivery.mode === "canary") {
             try {
               if (!await this.canaryTargetIsCurrent(alert)) {
@@ -235,8 +276,21 @@ export class AlertEvaluator {
           }
           phase = "telegram";
           this.onDeliveryAttempt();
+          const sendingAt = this.now();
           await sendAlert(this.bot, String(chatId), alert, currentPrice);
           phase = "completion";
+          const acceptedAt = this.now();
+          // Telegram API success is observable. Device delivery is not.
+          console.info("alert_telegram_accepted", {
+            marketId: alert.market_id,
+            sequence,
+            quoteAgeMs,
+            receiptToDetectionMs,
+            claimMs: claimedAt - detectedAt,
+            preSendMs: sendingAt - claimedAt,
+            telegramMs: acceptedAt - sendingAt,
+            detectionToAcceptanceMs: acceptedAt - detectedAt,
+          });
           const completed = await this.request("alert_delivery_complete", () =>
             this.supabase.rpc("complete_alert_delivery_with_worker_lease", {
               p_alert_id: alert.id,
@@ -246,7 +300,7 @@ export class AlertEvaluator {
             }),
           );
           if (!completed) throw new Error("The delivery claim could not be completed.");
-          console.info("alert_triggered");
+          console.info("alert_triggered", { sequence, marketId: alert.market_id, completionMs: this.now() - acceptedAt });
           return;
         }
         console.info("alert_crossing_rejected", {
@@ -254,7 +308,7 @@ export class AlertEvaluator {
           reason: canaryTargetChanged ? "canary-target-no-longer-eligible" : "claim-not-granted",
         });
       } catch (error) {
-        this.alerts.delete(alert.id);
+        this.removeCurrentArm(alert);
         const telegramFailure = phase === "telegram"
           ? classifyTelegramSendFailure(error)
           : null;
@@ -271,16 +325,25 @@ export class AlertEvaluator {
             : "alert_delivery_uncertain",
           {
             deliveryState,
+            sequence,
+            marketId: alert.market_id,
+            quoteAgeMs,
+            elapsedMs: this.now() - detectedAt,
             telegramAttempted: phase !== "claim",
             automaticRetry: false,
             error: privacySafeError(error),
           },
         );
         return;
+      } finally {
+        this.claiming.delete(arm);
       }
     }
 
-    alert.last_observed_price = currentPrice;
+    const currentAlert = this.alerts.get(alert.id);
+    if (currentAlert?.arm_generation !== alert.arm_generation) return;
+    currentAlert.last_observed_price = currentPrice;
+    if (this.checkpointing.has(arm)) return;
     const now = this.now();
     if (now < (this.nextBaselineAttempt.get(alert.id) ?? 0)) return;
 
@@ -294,6 +357,7 @@ export class AlertEvaluator {
       return;
     }
 
+    this.checkpointing.add(arm);
     try {
       if (this.delivery.mode === "canary" && !await this.canaryTargetIsCurrent(alert)) return;
       const updated = await this.request("alert_baseline_update", () =>
@@ -306,12 +370,21 @@ export class AlertEvaluator {
         }),
       );
       if (!updated) throw new Error("The alert baseline could not be fenced.");
+      if (this.alerts.get(alert.id)?.arm_generation !== alert.arm_generation) return;
       this.persistedBaselines.set(alert.id, currentPrice);
       this.lastCheckpoint.set(alert.id, now);
       this.nextBaselineAttempt.delete(alert.id);
     } catch (error) {
-      this.nextBaselineAttempt.set(alert.id, now + this.baselineRetryCooldownMs);
+      if (this.alerts.get(alert.id)?.arm_generation === alert.arm_generation) {
+        this.nextBaselineAttempt.set(alert.id, now + this.baselineRetryCooldownMs);
+      }
       console.error("alert_baseline_update_failed", { error: privacySafeError(error) });
+    } finally {
+      this.checkpointing.delete(arm);
     }
+  }
+
+  private removeCurrentArm(alert: Alert) {
+    if (this.alerts.get(alert.id)?.arm_generation === alert.arm_generation) this.alerts.delete(alert.id);
   }
 }

@@ -366,6 +366,71 @@ describe("Hyperliquid alert price stream", () => {
     stream.stop();
   });
 
+  it("promotes both books of a newly watched market in an existing 362-pair queue", () => {
+    const stream = new HyperliquidStream("wss://example.test/ws", vi.fn());
+    const pairs = Array.from({ length: 362 }, (_, market) => [`#${market}0`, `#${market}1`] as const);
+    const coins = pairs.flat();
+    stream.setCoins(coins);
+    stream.setCoinPairs(pairs);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    for (const coin of coins) socket.emit("message", JSON.stringify({
+      channel: "subscriptionResponse", data: { status: "ok", subscription: { type: "l2Book", coin } },
+    }));
+    stream.setCoins(coins, new Set(["#3611"]));
+    vi.advanceTimersByTime(1_000);
+    const posts = socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post");
+    expect(posts).toHaveLength(HYPERLIQUID_BOOTSTRAP_PAIRS_PER_SECOND * 2);
+    expect(posts.slice(0, 2).map((post) => post.request.payload.coin)).toEqual(["#3610", "#3611"]);
+    stream.stop();
+  });
+
+  it("shares the rolling message budget across reconnects at subscription capacity", () => {
+    const stream = new HyperliquidStream("wss://example.test/ws", vi.fn());
+    const coins = Array.from({ length: 1_000 }, (_, index) => `#${index}`);
+    stream.setCoins(coins);
+    stream.start();
+    const first = websocketState.instances[0];
+    first.emit("open");
+    expect(first.sent).toHaveLength(1_000);
+    first.emit("close", 1006);
+    vi.advanceTimersByTime(59_999);
+    expect(websocketState.instances).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(websocketState.instances).toHaveLength(2);
+    const second = websocketState.instances[1];
+    second.emit("open");
+    expect(second.sent).toHaveLength(1_000);
+    stream.stop();
+  });
+
+  it("caps outstanding bootstrap posts while responses are delayed", () => {
+    const stream = new HyperliquidStream("wss://example.test/ws", vi.fn());
+    const pairs = Array.from({ length: 362 }, (_, market) => [`#${market}0`, `#${market}1`] as const);
+    const coins = pairs.flat();
+    stream.setCoins(coins, new Set(["#3611"]));
+    stream.setCoinPairs(pairs);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    for (const coin of coins) socket.emit("message", JSON.stringify({
+      channel: "subscriptionResponse", data: { status: "ok", subscription: { type: "l2Book", coin } },
+    }));
+    const posts = () => socket.sent.map((message) => JSON.parse(message)).filter((message) => message.method === "post");
+    vi.advanceTimersByTime(20_000);
+    expect(posts()).toHaveLength(100);
+    expect(posts().slice(0, 2).map((post) => post.request.payload.coin)).toEqual(["#3610", "#3611"]);
+    for (const post of posts().slice(0, 2)) socket.emit("message", JSON.stringify({
+      channel: "post", data: { id: post.id, response: { type: "info", payload: {
+        type: "l2Book", data: { coin: post.request.payload.coin, time: Date.now(), levels: [[], []] },
+      } } },
+    }));
+    vi.advanceTimersByTime(1_000);
+    expect(posts()).toHaveLength(102);
+    stream.stop();
+  });
+
   it("throttles bootstrap posts below the aggregate client-message ceiling", () => {
     const stream = new HyperliquidStream("wss://example.test/ws", vi.fn());
     const pairs = Array.from({ length: 10 }, (_, market) => [`#${market}0`, `#${market}1`] as const);

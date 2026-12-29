@@ -53,17 +53,23 @@ async function main() {
     createSupabaseMarketHistoryStore(supabase, lease.holderId),
     loadQualifiedMarkets,
   );
-  const stream = new HyperliquidStream(process.env.HYPERLIQUID_WS_URL ?? "wss://api.hyperliquid.xyz/ws", async (quote) => {
+  const stream = new HyperliquidStream(process.env.HYPERLIQUID_WS_URL ?? "wss://api.hyperliquid.xyz/ws", (quote) => {
+    const receivedAt = Date.now();
     health.recordObservation();
     const update = prices.updateQuote(quote);
     if (!update) { health.recordRejectedObservation(); return; }
     health.recordQualifiedObservation();
     if (update.historyContinuityStarted) health.recordContinuityReset();
-    const alertOptions = { alertContinuityBreak: update.alertContinuityBreak, marketIdentityKey: update.market.identityKey };
-    await Promise.all([
-      evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, alertOptions),
-      evaluator.onPrice(update.market.noCoin, update.price.noProbability, alertOptions),
-    ]);
+    const alertOptions = {
+      alertContinuityBreak: update.alertContinuityBreak,
+      marketIdentityKey: update.market.identityKey,
+      quoteObservedAt: quote.observedAt,
+      quoteReceivedAt: receivedAt,
+    };
+    // Evaluate every qualified update in receive order. The evaluator tracks
+    // its own database and Telegram work for graceful shutdown.
+    void evaluator.onPrice(update.market.yesCoin, update.price.yesProbability, alertOptions);
+    void evaluator.onPrice(update.market.noCoin, update.price.noProbability, alertOptions);
   }, (status) => health.recordUpstreamAvailability(
     status === "connected" ? "available" : status === "stopped" ? "stopped" : "unavailable",
   ), (coverage) => {
