@@ -202,6 +202,8 @@ export class QualifiedMarketPipeline {
     return {
       market: {
         ...market,
+        priceQuality: "qualified",
+        priceObservedAt: new Date(receivedAt).toISOString(),
         priceContinuityStartedAt: new Date(historyStart).toISOString(),
       },
       price,

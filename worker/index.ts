@@ -1,4 +1,5 @@
 import { AlertContextCache } from "./alert-context";
+import { createDailyAlertHistoryReader, DailyAlertHistory } from "./daily-alert-history";
 import { createClient } from "@supabase/supabase-js";
 import { requireServerEnv } from "@/lib/env";
 import { subscribeToAlertSignals } from "./alert-signals";
@@ -32,7 +33,8 @@ async function main() {
   console.info("telegram_rearm_capability", { enabled: telegramRearmEnabled });
   const bot = createTelegramBot(requireServerEnv("TELEGRAM_BOT_TOKEN"), supabase, lease.holderId, telegramRearmEnabled);
   const prices = new QualifiedMarketPipeline();
-  const alertContext = new AlertContextCache();
+  const dailyHistory = new DailyAlertHistory(createDailyAlertHistoryReader(supabase));
+  const alertContext = new AlertContextCache(dailyHistory);
   const evaluator = new AlertEvaluator(supabase, bot, {
     delivery, alertContext, telegramRearmEnabled,
     requireFreshBaseline: true,
@@ -54,7 +56,14 @@ async function main() {
     }
     const markets = prices.snapshotMarkets();
     if (radar) recordedMarkets = markets.filter(market => market.priceQuality === "qualified");
-    if (deliveryMode !== "suspended") alertContext.refresh(markets);
+    if (deliveryMode !== "suspended") {
+      alertContext.refresh(markets);
+      const watched = evaluator.activeMarketIdentities();
+      void dailyHistory.warm(
+        markets.flatMap(market => market.identityKey && watched.has(market.identityKey) ? [market.identityKey] : []),
+        Date.now(),
+      );
+    }
     return markets;
   };
   const history = new MarketHistoryRecorder(

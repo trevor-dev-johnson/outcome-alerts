@@ -1,4 +1,5 @@
 import type { Alert, Market } from "@/lib/types";
+import type { DailyAlertHistory } from "./daily-alert-history";
 import { assembleCanonicalMarkets, parseDescriptor, type OutcomeMetadata } from "@/lib/market-identity";
 import { bucketStart, calculateMovers, OBSERVATION_BUCKET_MS, MOVER_WINDOW_RULES, type MarketProbabilityObservation } from "@/lib/movers";
 
@@ -89,6 +90,8 @@ export class AlertContextCache {
   private refreshAt = 0;
   private expiresAt = 0;
 
+  constructor(private readonly dailyHistory?: DailyAlertHistory) {}
+
   record(rows: MarketProbabilityObservation[]) {
     for (const row of rows) {
       const bucket = Date.parse(row.bucket_at);
@@ -129,16 +132,28 @@ export class AlertContextCache {
     const yesPrice = alert.outcome === "YES" ? price : 1 - price;
     for (const window of ["1h", "24h"] as const) {
       const { durationMs, toleranceMs } = MOVER_WINDOW_RULES[window];
-      const target = at - durationMs;
-      const candidates: MarketProbabilityObservation[] = [];
+      const referenceAt = window === "24h" ? Date.parse(market.priceObservedAt ?? "") : at;
+      if (window === "24h" && (market.priceQuality !== "qualified" || !Number.isFinite(referenceAt))) continue;
+      const target = referenceAt - durationMs;
+      const candidates = new Map<number, MarketProbabilityObservation>();
       for (let bucket = bucketStart(target - toleranceMs); bucket <= target + toleranceMs; bucket += OBSERVATION_BUCKET_MS) {
         const row = this.samples.get(bucket)?.get(key);
-        if (row) candidates.push(row);
+        if (row) candidates.set(bucket, row);
+      }
+      if (window === "24h") {
+        for (const row of this.dailyHistory?.rows(key, referenceAt) ?? []) {
+          candidates.set(Date.parse(row.bucket_at), row);
+        }
       }
       const distance = (row: MarketProbabilityObservation) => Math.abs(Date.parse(row.observed_at) - target);
-      candidates.sort((a, b) => distance(a) - distance(b) || b.observed_at.localeCompare(a.observed_at));
-      const currentObservedAt = new Date(at).toISOString();
-      for (const row of candidates) {
+      const nearest = [...candidates.values()].sort(
+        (a, b) => distance(a) - distance(b) || (window === "1h"
+          ? b.observed_at.localeCompare(a.observed_at)
+          : Date.parse(b.observed_at) - Date.parse(a.observed_at)),
+      );
+      const currentObservedAt = new Date(referenceAt).toISOString();
+      // For 24h use the same nearest candidate as the website's history RPC.
+      for (const row of window === "24h" ? nearest.slice(0, 1) : nearest) {
         const [move] = calculateMovers({ markets: [{ ...market, yesPrice }], observations: [row],
           currentObservedAt, window, now: at });
         if (!move) continue;

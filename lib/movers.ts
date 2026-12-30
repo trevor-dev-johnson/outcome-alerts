@@ -119,14 +119,14 @@ export function calculateMovers({
     const closestDistance = Math.abs(historicalAt - targetAt);
     // A daily delta compares two qualified endpoint prices, not the path
     // between them. A reconnect starts a new segment without changing the
-    // contract. Keep shorter windows and non-live fallback data strict.
+    // contract. Keep shorter windows under the continuity requirement.
     const sameSegment = historicalContinuityStartedAt === continuityStartedAt;
     if (!sameSegment) {
       const liveAt = Date.parse(market.priceObservedAt ?? "");
       if (
         window !== "24h" || market.priceQuality !== "qualified" ||
         !Number.isFinite(liveAt) || liveAt < currentAt || liveAt > now ||
-        now - liveAt > CURRENT_OBSERVATION_MAX_AGE_MS || historicalAt >= continuityStartedAt
+        now - liveAt > maxCurrentAgeMs || historicalAt >= continuityStartedAt
       ) continue;
     }
     if (

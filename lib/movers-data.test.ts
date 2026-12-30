@@ -204,6 +204,23 @@ describe("public Movers data access", () => {
     });
   });
 
+  it("uses qualified 24h fallback endpoints across segments at the existing last-known age", async () => {
+    mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
+    const rpc = vi.fn().mockResolvedValue({ data: durableRows({
+      continuity_started_at: "2026-09-30T11:59:00.000Z",
+      historical_bucket_at: "2026-09-29T12:00:00.000Z",
+      historical_observed_at: "2026-09-29T12:00:00.000Z",
+      historical_ingested_at: "2026-09-29T12:00:01.000Z",
+      historical_yes_probability: 0.48,
+    }), error: null });
+    mocks.createPublicClient.mockReturnValue({ rpc });
+    expect(await getMoversSnapshot("24h", Date.parse(FETCHED_AT) + 120_000)).toMatchObject({
+      state: "last-known", movers: [{ marketId: "101", deltaPoints: 12 }],
+    });
+    expect(await getMoversSnapshot("24h", Date.parse(FETCHED_AT) + 600_001))
+      .toMatchObject({ state: "upstream-error", movers: [] });
+  });
+
   it("rejects expired or incomplete durable snapshots", async () => {
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
     const rpc = vi.fn()

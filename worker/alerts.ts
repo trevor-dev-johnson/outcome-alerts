@@ -187,6 +187,10 @@ export class AlertEvaluator {
       .map(coinFor).filter((coin): coin is string => Boolean(coin)));
   }
 
+  activeMarketIdentities() {
+    return new Set([...this.alerts.values()].flatMap(alert => alert.market_identity_key ? [alert.market_identity_key] : []));
+  }
+
   seedActivationBaseline(arm: Alert, price: number) {
     const active = this.alerts.get(arm.id);
     if (active?.arm_generation !== arm.arm_generation || active.last_observed_price != null

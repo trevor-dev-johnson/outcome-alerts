@@ -39,6 +39,7 @@ describe("qualified market pipeline", () => {
       yesProbability: 0.008,
       noProbability: 0.992,
     }));
+    expect(update?.market).toMatchObject({ priceQuality: "qualified", priceObservedAt: new Date(NOW).toISOString() });
     expect(update?.continuous).toBe(false);
     expect(pipeline.qualifiedMarkets()).toEqual([
       expect.objectContaining({
@@ -95,6 +96,7 @@ describe("qualified market pipeline", () => {
     await refreshAndMonitor(restarted);
     const update = restarted.updateQuote({ coin: "#530530", observedAt: restartedAt, bestBid: 0.21, bestAsk: 0.23 });
 
+    expect(update?.market).toMatchObject({ priceQuality: "qualified", priceObservedAt: new Date(restartedAt).toISOString() });
     expect(update?.continuous).toBe(false);
     expect(restarted.qualifiedMarkets()[0].priceContinuityStartedAt)
       .toBe(new Date(restartedAt).toISOString());

@@ -246,6 +246,7 @@ async function loadDurableMoversFallback(
       marketName.length > 500 ||
       yesPrice == null ||
       noPrice == null ||
+      (window === "24h" && Math.abs(yesPrice + noPrice - 1) > 0.000001) ||
       !Number.isFinite(continuityStartedAtMs) || continuityStartedAtMs > observedAt ||
       (closesAt != null && !Number.isFinite(closesAtMs)) ||
       (Number.isFinite(closesAtMs) && closesAtMs <= observedAt)
@@ -263,6 +264,7 @@ async function loadDurableMoversFallback(
       noCoin: "",
       yesPrice,
       noPrice,
+      ...(window === "24h" ? { priceQuality: "qualified" as const, priceObservedAt: fetchedAt } : {}),
       priceContinuityStartedAt: continuityStartedAt,
       closesAt,
     });

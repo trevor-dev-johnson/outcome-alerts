@@ -3,6 +3,7 @@ import type { Alert } from "@/lib/types";
 import { assembleCanonicalMarkets, type OutcomeMetadata } from "@/lib/market-identity";
 import { bucketStart, type MarketProbabilityObservation } from "@/lib/movers";
 import { AlertContextCache, outcomeLinks } from "./alert-context";
+import { DailyAlertHistory } from "./daily-alert-history";
 import { renderAlert } from "./telegram";
 
 const now = Date.parse("2026-12-29T15:00:00Z");
@@ -31,6 +32,7 @@ const market = {
   ...catalog.find(m => m.id === "89442")!,
   name: "Will Ipswich Town beat Chelsea in EPL on Dec 30, 2026?",
   yesPrice: 0.4, noPrice: 0.6, priceQuality: "qualified" as const,
+  priceObservedAt: new Date(now).toISOString(),
   priceContinuityStartedAt: new Date(now - 25 * hour).toISOString(),
 };
 const alert = {
@@ -94,8 +96,26 @@ describe("Telegram context", () => {
     cache.record([row(now - 24 * hour, 0.65), row(now - hour, 0.5), row(now - hour + 1, 0.1)]);
     expect(cache.lookup(alert, market, 0.6, now)?.moves).toEqual({ "1h": 10, "24h": 25 });
     expect(cache.lookup({ ...alert, outcome: "YES" }, market, 0.4, now)?.moves).toEqual({ "1h": -10, "24h": -25 });
-    expect(cache.lookup(alert, { ...market, priceContinuityStartedAt: new Date(now).toISOString() }, 0.6, now)?.moves).toEqual({});
+    expect(cache.lookup(alert, { ...market, priceContinuityStartedAt: new Date(now).toISOString() }, 0.6, now)?.moves).toEqual({ "24h": 25 });
     expect(cache.lookup(alert, { ...market, identityKey: "different" }, 0.6, now)).toBeUndefined();
+  });
+
+  it("loads durable 24h history after a cold restart without reading on the crossing path", async () => {
+    let completeRead!: (rows: ReturnType<typeof row>[]) => void;
+    const read = vi.fn(() => new Promise<ReturnType<typeof row>[]>(resolve => { completeRead = resolve; }));
+    const history = new DailyAlertHistory(read);
+    const cache = new AlertContextCache(history);
+    const current = { ...market, priceContinuityStartedAt: new Date(now - 30_000).toISOString() };
+    const warming = history.warm([key, key], now);
+    expect(cache.lookup(alert, current, 0.6, now)?.moves).toEqual({});
+    expect(read).toHaveBeenCalledOnce();
+    completeRead([row(now - 24 * hour, 0.52)]);
+    await warming;
+    expect(cache.lookup(alert, current, 0.6, now)?.moves).toEqual({ "24h": 12 });
+    expect(cache.lookup({ ...alert, outcome: "YES" }, current, 0.4, now)?.moves).toEqual({ "24h": -12 });
+    expect(cache.lookup(alert, { ...current, priceQuality: "unverified" }, 0.6, now)?.moves).toEqual({});
+    expect(cache.lookup(alert, { ...current, priceObservedAt: new Date(now - 60_001).toISOString() }, 0.6, now)?.moves).toEqual({});
+    expect(read).toHaveBeenCalledOnce();
   });
 
   it("checks the entire history window and omits samples ingested too late", () => {
