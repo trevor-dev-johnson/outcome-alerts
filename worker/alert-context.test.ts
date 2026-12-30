@@ -14,8 +14,9 @@ const participant = {
 };
 const metadata: OutcomeMetadata = {
   outcomes: [participant, { outcome: 89441, name: "Fallback" }, {
-    outcome: 81143, name: "template:sportsContestWinner", quoteToken: "USDC", venue: "out", sideSpecs: sides,
-    description: "competition:NFL|participantA:Detroit Lions|participantB:New York Giants|scheduledStart:20261230-2015|resolutionDeadline:20270330-2015",
+    outcome: 81143, name: "template:sportsContestWinner", quoteToken: "USDC", venue: "out",
+    sideSpecs: [{ name: "template:{shortNameA}" }, { name: "template:{shortNameB}" }],
+    description: "competition:NFL|sport:Football|shortNameA:DET|shortNameB:NYG|participantA:Detroit Lions|participantB:New York Giants|scheduledStart:20261230-2015|resolutionDeadline:20270330-2015",
   }],
   questions: [{
     question: 911, name: "template:sportsContestResult",
@@ -66,6 +67,17 @@ describe("Telegram context", () => {
     expect(outcomeLinks(page(anchor.replace("href", "data-href"))).size).toBe(0);
     expect(outcomeLinks(page("<!--" + anchor + "-->")).size).toBe(0);
     expect(() => outcomeLinks(anchor)).toThrow("outcome_metadata_missing");
+  });
+
+  it("recognizes the venue’s exact expanded team labels without allowing a side swap", () => {
+    const single = '<a href="/markets/sports/o81143-nfl-detroit-lions-vs-new-york-giants">NFL</a>';
+    function override(names: string[]) {
+      return { ...metadata, outcomes: metadata.outcomes!.map(item => item.outcome === 81143
+        ? { ...item, sideSpecs: names.map(name => ({ name })) } : item) };
+    }
+    expect(outcomeLinks(page(single, override(["DET", "NYG"]))).has(standalone)).toBe(true);
+    expect(outcomeLinks(page(single, override(["NYG", "DET"]))).size).toBe(0);
+    expect(outcomeLinks(page(single, override(["DET", "NYJ"]))).size).toBe(0);
   });
 
   it("binds routes to canonical identity and rejects a replaced market reusing the same ID", () => {

@@ -1,7 +1,7 @@
 import { GrammyError, HttpError, type Bot } from "grammy";
 import { describe, expect, it, vi } from "vitest";
 import type { Alert } from "@/lib/types";
-import { classifyTelegramSendFailure, sendAlert } from "./telegram";
+import { classifyTelegramSendFailure, renderAlert, sendAlert } from "./telegram";
 
 function alert(marketId: string, outcome: Alert["outcome"] = "YES"): Alert {
   return {
@@ -22,6 +22,12 @@ function alert(marketId: string, outcome: Alert["outcome"] = "YES"): Alert {
 }
 
 describe("sendAlert", () => {
+  it("retains enough crossing precision to distinguish it from the threshold", () => {
+    const below = { ...alert("79725"), operator: "below" as const, threshold: 0.496 };
+    expect(renderAlert(below, 0.4959825).text).toContain("49.5983% at crossing");
+    expect(renderAlert(below, 0.4959825).text).toContain("Crossed below 49.6%");
+    expect(renderAlert(below, 0.496).text).toContain("Reached the 49.6% threshold");
+  });
   it("links to the oddsUp page for a valid HIP-4 market", async () => {
     const sendMessage = vi.fn(async () => ({ message_id: 1 }));
     const bot = { api: { sendMessage } } as unknown as Bot;

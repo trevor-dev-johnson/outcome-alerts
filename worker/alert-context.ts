@@ -1,5 +1,5 @@
 import type { Alert, Market } from "@/lib/types";
-import { assembleCanonicalMarkets, type OutcomeMetadata } from "@/lib/market-identity";
+import { assembleCanonicalMarkets, parseDescriptor, type OutcomeMetadata } from "@/lib/market-identity";
 import { bucketStart, calculateMovers, OBSERVATION_BUCKET_MS, MOVER_WINDOW_RULES, type MarketProbabilityObservation } from "@/lib/movers";
 
 export type AlertContext = {
@@ -29,7 +29,18 @@ function outcomeMetadata(html: string): OutcomeMetadata {
 
 export function outcomeLinks(html: string) {
   const metadata = outcomeMetadata(html);
-  const markets = new Map(assembleCanonicalMarkets(metadata)
+  const outcomes = metadata.outcomes?.map(item => {
+    // Outcome expands the two template labels in its published catalog.
+    // Accept only the exact descriptor abbreviations in their original order.
+    if (item.name !== "template:sportsContestWinner" || item.sideSpecs?.length !== 2) return item;
+    try {
+      const { shortNameA, shortNameB } = parseDescriptor(item.description);
+      if (!shortNameA || !shortNameB || shortNameA === shortNameB
+        || item.sideSpecs[0].name !== shortNameA || item.sideSpecs[1].name !== shortNameB) return item;
+      return { ...item, sideSpecs: [{ name: "template:{shortNameA}" }, { name: "template:{shortNameB}" }] };
+    } catch { return item; }
+  });
+  const markets = new Map(assembleCanonicalMarkets({ ...metadata, outcomes })
     .filter(market => market.venue === "out" && !market.protocolNative)
     .map(market => [market.id, market.identityKey!]));
   const groups = new Map(metadata.questions?.flatMap(question =>

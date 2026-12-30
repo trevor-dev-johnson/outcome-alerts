@@ -34,6 +34,10 @@ function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
+const preciseProbability = new Intl.NumberFormat("en-US", {
+  style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 4,
+});
+
 export function renderAlert(alert: Alert, price: number, context?: AlertContext) {
   const market = context?.market;
   const name = (market?.name || alert.market_name).replace(/\s+/g, " ").trim() || "Market alert";
@@ -42,11 +46,18 @@ export function renderAlert(alert: Alert, price: number, context?: AlertContext)
   const title = match ? match[1] + " vs " + match[2].replace(" in ", " · ") + " · " + match[3] : name;
   const side = match ? match[1] + (alert.outcome === "YES" ? " to win" : " not to win") : alert.outcome;
   const above = alert.operator === "above";
+  let threshold = formatProbability(alert.threshold);
+  let atCrossing = formatProbability(price);
+  if (atCrossing === threshold && price !== alert.threshold && Number.isFinite(price)) {
+    threshold = preciseProbability.format(alert.threshold);
+    const precise = preciseProbability.format(price);
+    atCrossing = precise === threshold ? "≈" + threshold : precise;
+  }
   const lines = [
     "<b>" + escapeHtml(Array.from(title).slice(0, 420).join("")) + "</b>",
     "",
-    (above ? "📈 " : "📉 ") + "<b>" + escapeHtml(side) + " · " + formatProbability(price) + " at crossing</b>",
-    "Crossed " + alert.operator + " " + formatProbability(alert.threshold),
+    (above ? "📈 " : "📉 ") + "<b>" + escapeHtml(side) + " · " + atCrossing + " at crossing</b>",
+    price === alert.threshold ? "Reached the " + threshold + " threshold" : "Crossed " + alert.operator + " " + threshold,
   ];
   const moves: string[] = [];
   for (const period of ["1h", "24h"] as const) {
