@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
 import { Bell, Info, LayoutGrid, Rows3, Table2 } from "lucide-react";
-import { MarketFilterControls, type MarketSort } from "@/components/market-filter-controls";
+import { DEFAULT_MARKET_SORT, MarketFilterControls, type MarketSort } from "@/components/market-filter-controls";
 import { MarketSearchField } from "@/components/market-search-field";
 import { MarketSparkline } from "@/components/market-sparkline";
 import { useMarketDataStatus } from "@/components/market-data-status";
@@ -39,7 +39,7 @@ export interface MarketDiscoveryOptions {
 
 export const DEFAULT_MARKET_DISCOVERY_OPTIONS: MarketDiscoveryOptions = {
   ...DEFAULT_MARKET_FILTER_OPTIONS,
-  sort: "volume",
+  sort: DEFAULT_MARKET_SORT,
 };
 
 export function filterMarkets(markets: Market[], query: string) {
@@ -49,14 +49,30 @@ export function filterMarkets(markets: Market[], query: string) {
   }, (market) => market);
 }
 
+function hasQualifiedPrice(market: Market) {
+  return market.priceQuality === "qualified"
+    && market.yesPrice != null && Number.isFinite(market.yesPrice)
+    && market.noPrice != null && Number.isFinite(market.noPrice);
+}
+
+function MarketPriceStatus({ market }: { market: Market }) {
+  return <span className="market-price-unavailable">
+    {market.priceUnavailableReason === "stale" ? "Price outdated" : "Price unavailable"}
+  </span>;
+}
+
 export function filterAndSortMarkets(markets: Market[], options: MarketDiscoveryOptions) {
   const filtered = filterMarketDiscovery(markets, options, (market) => market);
   if (options.sort === "default") return filtered;
 
-  if (options.sort === "volume") {
+  if (options.sort === "volume" || options.sort === "live-first") {
     return filtered
       .map((market, index) => ({ market, index }))
       .sort((a, b) => {
+        if (options.sort === "live-first") {
+          const availability = Number(hasQualifiedPrice(b.market)) - Number(hasQualifiedPrice(a.market));
+          if (availability) return availability;
+        }
         const aVolume = a.market.volume24hUsd;
         const bVolume = b.market.volume24hUsd;
         const aAvailable = typeof aVolume === "number" && Number.isFinite(aVolume) && aVolume >= 0;
@@ -73,8 +89,8 @@ export function filterAndSortMarkets(markets: Market[], options: MarketDiscovery
   return filtered
     .map((market, index) => ({ market, index }))
     .sort((a, b) => {
-      const aPrice = a.market.yesPrice;
-      const bPrice = b.market.yesPrice;
+      const aPrice = hasQualifiedPrice(a.market) ? a.market.yesPrice : null;
+      const bPrice = hasQualifiedPrice(b.market) ? b.market.yesPrice : null;
       if (aPrice == null && bPrice == null) return a.index - b.index;
       if (aPrice == null) return 1;
       if (bPrice == null) return -1;
@@ -157,10 +173,12 @@ export function MarketTerminalTable({
               </span>
             </div>
           </td>
-          <td className="market-terminal-probability market-terminal-probability-yes">{formatProbability(market.yesPrice)}</td>
-          <td className="market-terminal-probability market-terminal-probability-no">{formatProbability(market.noPrice)}</td>
+          {hasQualifiedPrice(market) ? <>
+            <td className="market-terminal-probability market-terminal-probability-yes">{formatProbability(market.yesPrice)}</td>
+            <td className="market-terminal-probability market-terminal-probability-no">{formatProbability(market.noPrice)}</td>
+          </> : <td className="market-terminal-probability" colSpan={2}><MarketPriceStatus market={market} /></td>}
           <td className="market-terminal-change">
-            <MarketMovementIndicator movement={movement24hByMarket[market.id]} terminal />
+            <MarketMovementIndicator movement={hasQualifiedPrice(market) ? movement24hByMarket[market.id] : undefined} terminal />
           </td>
           <td className={`market-terminal-volume ${
             typeof market.volume24hUsd === "number" && Number.isFinite(market.volume24hUsd) && market.volume24hUsd >= 0
@@ -204,13 +222,13 @@ export function MarketHybridList({
       </div>
 
       <div className="market-hybrid-sparkline">
-        <MarketSparkline
+        {hasQualifiedPrice(market) && <MarketSparkline
           series={sparkline24hByMarket[market.id]}
           movement={movement24hByMarket[market.id]}
-        />
+        />}
       </div>
 
-      <div
+      {hasQualifiedPrice(market) ? <div
         className="market-hybrid-probability"
         role="group"
         aria-label={`Current probabilities for ${market.name}: YES ${formatProbability(market.yesPrice)}, NO ${formatProbability(market.noPrice)}`}
@@ -218,7 +236,7 @@ export function MarketHybridList({
         <p aria-hidden="true">{formatProbability(market.yesPrice)}</p>
         <MarketMovementIndicator movement={movement24hByMarket[market.id]} />
         <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${marketProbabilityWidth(market)}%` }} /></div>
-      </div>
+      </div> : <div className="market-hybrid-probability market-hybrid-price-unavailable"><MarketPriceStatus market={market} /></div>}
 
       <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button market-hybrid-alert" aria-label={`Set alert for ${market.name}`} title="Set alert">
         <Bell size={15} aria-hidden="true" />
@@ -321,8 +339,7 @@ export function MarketList({
     setPriceHelpPinned(false);
     setPriceHelpHovered(false);
   };
-  const qualifiedPriceCount = markets.filter((market) => market.priceQuality === "qualified"
-    && market.yesPrice != null && market.noPrice != null).length;
+  const qualifiedPriceCount = markets.filter(hasQualifiedPrice).length;
   const views = [
     ["grid", "Grid", LayoutGrid],
     ["table", "Terminal", Table2],
@@ -349,7 +366,7 @@ export function MarketList({
             <Info size={15} aria-hidden="true" />
           </button>
           <p id={priceHelpId} role="tooltip" className="market-price-tooltip" hidden={!priceHelpVisible}>
-            Live prices come from order books that pass price checks. A dash in a price means the price is unavailable.
+            Live prices come from order books that pass price checks.
             When there isn’t enough price history yet, 24h movement is hidden in Grid and Hybrid and shown as a dash in Terminal.
           </p>
         </div>
@@ -391,6 +408,7 @@ export function MarketList({
       {view === "grid" && visible.map((market) => <article className="market-card market-card-grid" key={market.id}>
         <div className="market-grid-meta"><span>{market.category ?? "Outcome market"}</span>{market.protocolNative ? <span>Hyperliquid</span> : market.venue ? <span>{formatVenueLabel(market.venue)}</span> : null}</div>
         <h2 className="market-grid-title"><Link href={`/markets/${market.id}`}>{market.name}</Link></h2>
+        {hasQualifiedPrice(market) ? <>
         <div className="market-grid-primary-row">
           <div className="market-grid-yes" aria-label={`Current YES probability for ${market.name}`}><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div>
           {source === "live" ? <MarketSparkline series={sparkline24hByMarket[market.id]} movement={movement24hByMarket[market.id]} /> : null}
@@ -402,6 +420,7 @@ export function MarketList({
             <MarketMovementIndicator movement={source === "live" ? movement24hByMarket[market.id] : undefined} />
           </div>
         </div>
+        </> : <div className="market-grid-primary-row"><MarketPriceStatus market={market} /></div>}
         <div className="market-grid-footer-space">
           <div className="market-grid-footer">
             <span className="market-grid-volume">{formatMarketVolume24hUsd(market.volume24hUsd)}</span>

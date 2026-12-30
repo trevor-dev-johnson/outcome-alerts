@@ -711,6 +711,8 @@ a { color: inherit; text-decoration: none; }
 .market-terminal-title:hover { color:var(--accent); }
 .market-terminal-meta { display:block; margin-top:4px; color:var(--text-muted); font-size:12px; line-height:1.5; }
 .market-terminal-probability { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.market-price-unavailable { color:var(--text-muted); font-size:14px; line-height:1.25; }
+.market-hybrid-price-unavailable { display:block; }
 .market-terminal-probability-yes { color:var(--positive); font-weight:600; }
 .market-terminal-probability-no { color:var(--text-secondary); }
 .market-terminal-change,.market-terminal-volume { text-align:right; font-variant-numeric:tabular-nums; white-space:nowrap; }

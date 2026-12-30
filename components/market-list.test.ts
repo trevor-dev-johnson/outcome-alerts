@@ -224,6 +224,7 @@ function market(overrides: Partial<Market>): Market {
   return {
     id: "1",
     name: "Will Detroit Pistons beat Boston Celtics?",
+    priceQuality: "qualified",
     yesCoin: "#10",
     noCoin: "#11",
     yesPrice: 0.45,
@@ -266,6 +267,46 @@ describe("market search", () => {
   });
 });
 
+describe("unpriced market presentation", () => {
+  const unavailable = market({ yesPrice: null, noPrice: null, priceQuality: "unverified" });
+
+  it.each([MarketHybridList, MarketTerminalTable])("suppresses charts and movement for unpriced markets in %p", (View) => {
+    const html = renderToStaticMarkup(createElement(View, {
+      markets: [unavailable, { ...unavailable, id: "2", priceUnavailableReason: "stale" }],
+      movement24hByMarket: { "1": movement(8.4), "2": movement(0) },
+    }));
+    expect(html).toContain("Price unavailable");
+    expect(html).toContain("Price outdated");
+    expect(html).not.toMatch(/8\.4 pp|0\.0 pp|market-probability-bar|market-sparkline/);
+    expect(html).toContain('href="/markets/1"');
+  });
+
+  it.each([
+    ["live-first", ["2", "3", "1"]],
+    ["volume", ["1", "2", "3"]],
+    ["default", ["3", "1", "2"]],
+    ["yes-high", ["3", "2", "1"]],
+    ["yes-low", ["2", "3", "1"]],
+  ] as const)("composes %s with search, category and venue filters", (sort, expected) => {
+    const match = { name: "NBA game", category: "Sports", venue: "out" } as const;
+    const high = market({ ...match, id: "1", volume24hUsd: 900, yesPrice: 0.99, noPrice: null });
+    const low = market({ ...match, id: "2", volume24hUsd: 100 });
+    const higher = market({ ...match, id: "3", volume24hUsd: 100, yesPrice: 0.7, noPrice: 0.3 });
+    const options = { query: "NBA", category: "Sports", venue: "out", sort } as const;
+    const input = [higher, high, low,
+      market({ ...match, name: "Other game" }),
+      market({ ...match, category: "Crypto" }),
+      market({ ...match, venue: "fox" }),
+    ];
+    expect(filterAndSortMarkets(input, options).map(({ id }) => id)).toEqual(expected);
+    if (sort === "live-first") {
+      const refreshed = input.map((entry) => entry === high ? { ...entry, noPrice: 0.01 } : entry);
+      expect(filterAndSortMarkets(refreshed, options).map(({ id }) => id)).toEqual(["1", "2", "3"]);
+      expect(filterAndSortMarkets(input, options).map(({ id }) => id)).toEqual(expected);
+    }
+  });
+});
+
 describe("market discovery filters", () => {
   const sports = market({ category: "Sports", venue: "out", searchTerms: ["NBA"] });
   const crypto = market({
@@ -300,12 +341,12 @@ describe("market discovery filters", () => {
     protocolNative: true,
   });
 
-  it("defaults to the complete market universe by highest volume", () => {
+  it("defaults to the complete market universe with live prices first", () => {
     expect(DEFAULT_MARKET_DISCOVERY_OPTIONS).toEqual({
       query: "",
       category: "all",
       venue: "all",
-      sort: "volume",
+      sort: "live-first",
     });
     expect(filterAndSortMarkets(
       [sports, crypto, economics, unpriced],

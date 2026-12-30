@@ -9,7 +9,9 @@ import {
 } from "@/lib/market-discovery";
 import type { MarketCategory } from "@/lib/types";
 
-export type MarketSort = "volume" | "default" | "yes-high" | "yes-low";
+export const DEFAULT_MARKET_SORT = "live-first";
+
+export type MarketSort = "live-first" | "volume" | "default" | "yes-high" | "yes-low";
 
 export function MarketFilterControls({
   idPrefix,
@@ -44,7 +46,7 @@ export function MarketFilterControls({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [draftVenue, setDraftVenue] = useState(venue);
-  const [draftSort, setDraftSort] = useState<MarketSort>(sort ?? "volume");
+  const [draftSort, setDraftSort] = useState<MarketSort>(sort ?? DEFAULT_MARKET_SORT);
   const filtersActive = venue !== "all" || (sort !== undefined && sort !== "volume");
   const dialogId = `${idPrefix}-filters`;
 
@@ -54,7 +56,7 @@ export function MarketFilterControls({
     if (!dialog || !trigger) return;
 
     setDraftVenue(venue);
-    setDraftSort(sort ?? "volume");
+    setDraftSort(sort ?? DEFAULT_MARKET_SORT);
     const triggerBounds = trigger.getBoundingClientRect();
     dialog.style.setProperty("--market-filter-dialog-top", `${triggerBounds.bottom + 8}px`);
     dialog.style.setProperty("--market-filter-dialog-right", `${Math.max(16, window.innerWidth - triggerBounds.right)}px`);
@@ -100,6 +102,7 @@ export function MarketFilterControls({
     <label className="market-filter-select" htmlFor={`${idPrefix}-sort`}>
       <span className={visuallyHideSelectLabels ? "sr-only" : undefined}>Sort</span>
       <select id={`${idPrefix}-sort`} value={sort} onChange={(event) => onSortChange(event.target.value as MarketSort)}>
+        <option value="live-first">Live prices first</option>
         <option value="volume">Highest volume</option>
         <option value="default">Market order</option>
         <option value="yes-high">YES: high to low</option>
@@ -161,6 +164,7 @@ export function MarketFilterControls({
                 <label htmlFor={`${idPrefix}-dialog-sort`}>
                   <span>Sort by</span>
                   <select id={`${idPrefix}-dialog-sort`} value={draftSort} onChange={(event) => setDraftSort(event.target.value as MarketSort)}>
+                    <option value="live-first">Live prices first</option>
                     <option value="volume">Highest volume</option>
                     <option value="default">Market order</option>
                     <option value="yes-high">YES: high to low</option>
@@ -172,7 +176,7 @@ export function MarketFilterControls({
             <div className="market-filter-dialog-actions">
               <button type="button" className="market-filter-dialog-reset" onClick={() => {
                 setDraftVenue("all");
-                setDraftSort("volume");
+                setDraftSort(DEFAULT_MARKET_SORT);
               }}>
                 Reset
               </button>

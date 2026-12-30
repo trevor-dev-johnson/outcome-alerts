@@ -352,6 +352,7 @@ export async function getMarketsWithFallback(): Promise<MarketSnapshot> {
             yesPrice: null,
             noPrice: null,
             priceQuality: "unverified",
+            priceUnavailableReason: market.priceQuality === "qualified" ? "stale" : undefined,
           })),
         };
   } catch (error) {

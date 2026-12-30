@@ -18,6 +18,7 @@ export interface Market {
   yesPrice: number | null;
   noPrice: number | null;
   priceQuality?: "qualified" | "unverified";
+  priceUnavailableReason?: "stale";
   priceProvenance?: "hyperliquid-bbo-yes" | "hyperliquid-bbo-no" | "hyperliquid-bbo-dual" | "legacy-unverified";
   priceObservedAt?: string | null;
   priceContinuityStartedAt?: string | null;
