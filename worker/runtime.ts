@@ -15,7 +15,7 @@ const ALERT_CHANGE_BATCH_MS = 100;
 type ShutdownReason = "SIGINT" | "SIGTERM" | "LEASE_LOST" | "BOT_STOPPED";
 
 type RuntimeBot = {
-  start(options: { onStart: (botInfo: { username: string }) => void }): Promise<void>;
+  start(options: { onStart: (botInfo: { username: string }) => void; allowed_updates: ("message" | "callback_query")[] }): Promise<void>;
   stop(): Promise<void>;
 };
 
@@ -93,6 +93,7 @@ export class WorkerRuntime {
       this.historyTimer = setInterval(() => { void this.syncMarketHistory(); }, this.options.historyIntervalMs);
     }
     this.botPolling = this.bot.start({
+      allowed_updates: ["message", "callback_query"],
       onStart: () => console.info("telegram_bot_started"),
     }).catch((error) => {
       console.error("telegram_bot_stopped_unexpectedly", { error: privacySafeError(error) });

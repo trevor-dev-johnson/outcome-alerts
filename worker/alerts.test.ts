@@ -134,7 +134,7 @@ class FakeSupabase {
       return { data: this.telegramChatId, error: null };
     }
 
-    if (name === "complete_alert_delivery_with_worker_lease") {
+    if (name === "complete_alert_delivery_with_worker_lease" || name === "complete_telegram_alert_with_worker_lease") {
       this.completeCalls += 1;
       if (params.p_holder_id !== "11111111-1111-4111-8111-111111111111") {
         return { data: false, error: null };
@@ -207,6 +207,7 @@ function setup(database: FakeSupabase, options: {
   sendMessage?: () => Promise<unknown>;
   delivery?: AlertDeliveryConfig;
   requireFreshBaseline?: boolean;
+  telegramRearmEnabled?: boolean;
   onDeliveryAttempt?: () => void;
 } = {}) {
   const sendMessage = vi.fn(options.sendMessage ?? (async () => ({ message_id: 1 })));
@@ -216,10 +217,11 @@ function setup(database: FakeSupabase, options: {
     { api: { sendMessage } } as unknown as Bot,
     {
       now: options.now,
-      createClaimId: () => `claim-${++claimNumber}`,
+      createClaimId: () => options.telegramRearmEnabled ? "2c39911b-0b7d-4b8f-9a47-6d15405f3ed4" : `claim-${++claimNumber}`,
       marketIdentityForCoin: () => `hip4:1:${"a".repeat(64)}`,
       delivery: options.delivery ?? { mode: "active" },
       requireFreshBaseline: options.requireFreshBaseline,
+      telegramRearmEnabled: options.telegramRearmEnabled,
       onDeliveryAttempt: options.onDeliveryAttempt,
       workerLeaseHolderId: "11111111-1111-4111-8111-111111111111",
       retry: {
@@ -413,6 +415,26 @@ describe("AlertEvaluator canary isolation", () => {
 });
 
 describe("AlertEvaluator delivery claims", () => {
+  it("binds a successful Telegram send to its message and original delivery claim", async () => {
+    const database = new FakeSupabase([alert()]);
+    const rpc = vi.spyOn(database, "rpc");
+    const { evaluator, sendMessage } = setup(database, {
+      telegramRearmEnabled: true, sendMessage: async () => ({ message_id: 91 }),
+    });
+    await evaluator.refresh();
+    await evaluator.onPrice("#10", 0.6);
+    expect(sendMessage).toHaveBeenCalledExactlyOnceWith("123456", expect.any(String), expect.objectContaining({
+      reply_markup: { inline_keyboard: [[
+        { text: "View on oddsUp", url: "https://oddsup.xyz/markets/1" },
+        { text: "🔄 Re-arm", callback_data: "arm:2c39911b-0b7d-4b8f-9a47-6d15405f3ed4" },
+      ]] },
+    }));
+    expect(rpc).toHaveBeenCalledWith("complete_telegram_alert_with_worker_lease", {
+      p_alert_id: "alert-1", p_arm_generation: 1, p_claim_id: "2c39911b-0b7d-4b8f-9a47-6d15405f3ed4",
+      p_message_id: 91, p_holder_id: "11111111-1111-4111-8111-111111111111",
+    });
+    expect(database.alerts[0].status).toBe("triggered");
+  });
   it("does not seed a new arm from a bootstrap observation before creation", async () => {
     const current = alert({ created_at: new Date(1000).toISOString() });
     const { evaluator, sendMessage } = setup(new FakeSupabase([current]), { requireFreshBaseline: true });

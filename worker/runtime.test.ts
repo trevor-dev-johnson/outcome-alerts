@@ -97,7 +97,7 @@ describe("WorkerRuntime graceful shutdown", () => {
     await vi.advanceTimersByTimeAsync(1);
     await startup;
     expect(stream.start).toHaveBeenCalledOnce();
-    expect(bot.start).toHaveBeenCalledOnce();
+    expect(bot.start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ allowed_updates: ["message", "callback_query"] }));
     await runtime.requestShutdown("SIGTERM");
   });
 

@@ -22,6 +22,20 @@ function alert(marketId: string, outcome: Alert["outcome"] = "YES"): Alert {
 }
 
 describe("sendAlert", () => {
+  it("pairs the re-arm callback with the oddsUp link, below any verified Outcome link", () => {
+    const claimId = "2c39911b-0b7d-4b8f-9a47-6d15405f3ed4";
+    const market = alert("1473");
+    const buttons = renderAlert(market, 0.61, undefined, claimId).buttons;
+    expect(buttons).toEqual([[
+      { text: "View on oddsUp", url: "https://oddsup.xyz/markets/1473" },
+      { text: "🔄 Re-arm", callback_data: "arm:" + claimId },
+    ]]);
+    const context = { market: { id: market.market_id, name: market.market_name, yesCoin: "#14730", noCoin: "#14731", yesPrice: null, noPrice: null },
+      url: "https://outcome.xyz/markets/sports/o1473-game", moves: {} };
+    expect(renderAlert(market, 0.61, context, claimId).buttons).toEqual([
+      [{ text: "Open on Outcome ↗", url: context.url }], ...buttons,
+    ]);
+  });
   it("retains enough crossing precision to distinguish it from the threshold", () => {
     const below = { ...alert("79725"), operator: "below" as const, threshold: 0.496 };
     expect(renderAlert(below, 0.4959825).text).toContain("49.598% at crossing");

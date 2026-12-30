@@ -116,7 +116,7 @@ describe("Telegram context", () => {
     cache.refresh([market]);
     expect(message().buttons).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(5);
-    expect(message().buttons[0][0].url).toBe("https://outcome.xyz" + path);
+    expect(message().buttons[0][0]).toMatchObject({ url: "https://outcome.xyz" + path });
     expect(message().text).toContain("Ipswich Town not to win · 60.0% at crossing");
     expect(message().text).not.toContain("24h");
     expect(cache.lookup(alert, { ...market, venue: "other" }, 0.6, now)?.url).toBeUndefined();

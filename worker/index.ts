@@ -9,6 +9,7 @@ import { HyperliquidStream } from "./hyperliquid";
 import { MarketHistoryRecorder, createSupabaseMarketHistoryStore } from "./history";
 import { WorkerRuntime } from "./runtime";
 import { createTelegramBot } from "./telegram";
+import { isTelegramRearmReady } from "./telegram-rearm";
 import type { Market } from "@/lib/types";
 import { RadarEngine, createRadarStore } from "./radar";
 import { checkWorkerSchemaCompatibility } from "./schema";
@@ -27,11 +28,13 @@ async function main() {
   const health = new WorkerHealthReporter(getSourceCommit(), deliveryMode, schemaCompatibility);
   if (schemaCompatibility !== "compatible") throw new Error("worker_schema_incompatible");
   const lease = createSupabaseWorkerLease(supabase);
-  const bot = createTelegramBot(requireServerEnv("TELEGRAM_BOT_TOKEN"), supabase, lease.holderId);
+  const telegramRearmEnabled = deliveryMode === "active" && await isTelegramRearmReady(supabase);
+  console.info("telegram_rearm_capability", { enabled: telegramRearmEnabled });
+  const bot = createTelegramBot(requireServerEnv("TELEGRAM_BOT_TOKEN"), supabase, lease.holderId, telegramRearmEnabled);
   const prices = new QualifiedMarketPipeline();
   const alertContext = new AlertContextCache();
   const evaluator = new AlertEvaluator(supabase, bot, {
-    delivery, alertContext,
+    delivery, alertContext, telegramRearmEnabled,
     requireFreshBaseline: true,
     onDeliveryAttempt: () => health.recordDeliveryAttempt(),
     workerLeaseHolderId: lease.holderId,

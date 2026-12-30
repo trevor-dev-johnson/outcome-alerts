@@ -17,6 +17,7 @@ export type AlertSyncSource = "startup" | "poll" | "realtime" | "reconnect";
 
 interface AlertEvaluatorOptions {
   alertContext?: AlertContextCache;
+  telegramRearmEnabled?: boolean;
   retry?: Partial<RetryOptions>;
   baselineCheckpointMs?: number;
   baselineRetryCooldownMs?: number;
@@ -48,6 +49,7 @@ export class AlertEvaluator {
   private deliverySequence = 0;
   private shuttingDown = false;
   private readonly alertContext?: AlertContextCache;
+  private readonly telegramRearmEnabled: boolean;
   private readonly retry: RetryOptions;
   private readonly baselineCheckpointMs: number;
   private readonly baselineRetryCooldownMs: number;
@@ -65,6 +67,7 @@ export class AlertEvaluator {
     options: AlertEvaluatorOptions = {},
   ) {
     this.alertContext = options.alertContext;
+    this.telegramRearmEnabled = options.telegramRearmEnabled === true && options.delivery?.mode === "active";
     this.retry = { ...defaultSupabaseRetryOptions, ...options.retry };
     this.baselineCheckpointMs = options.baselineCheckpointMs ?? BASELINE_CHECKPOINT_MS;
     this.baselineRetryCooldownMs = options.baselineRetryCooldownMs ?? BASELINE_RETRY_COOLDOWN_MS;
@@ -158,10 +161,13 @@ export class AlertEvaluator {
           // updated_at may also reflect a checkpoint. Only report creation
           // lag for the initial arm, never infer re-arm time from it.
           const createdAt = Date.parse(alert.created_at);
+          const updatedAt = Date.parse(alert.updated_at);
           console.info("alert_loaded", {
             marketId: alert.market_id,
             syncSource,
             createdToLoadMs: alert.arm_generation === 1 && Number.isFinite(createdAt) ? loadedAt - createdAt : null,
+            ...(alert.arm_generation > 1 && alert.last_observed_price == null && Number.isFinite(updatedAt)
+              ? { armedToLoadMs: loadedAt - updatedAt } : {}),
           });
         } else {
           this.awaitingBaselineSince.delete(alert.id);
@@ -304,7 +310,8 @@ export class AlertEvaluator {
           phase = "telegram";
           this.onDeliveryAttempt();
           const sendingAt = this.now();
-          await sendAlert(this.bot, String(chatId), alert, currentPrice, context);
+          const telegramMessage = await sendAlert(this.bot, String(chatId), alert, currentPrice, context,
+            this.telegramRearmEnabled ? claimId : undefined);
           phase = "completion";
           const acceptedAt = this.now();
           // Telegram API success is observable. Device delivery is not.
@@ -320,13 +327,15 @@ export class AlertEvaluator {
             telegramMs: acceptedAt - sendingAt,
             detectionToAcceptanceMs: acceptedAt - detectedAt,
           });
+          const completion = {
+            p_alert_id: alert.id, p_arm_generation: alert.arm_generation,
+            p_claim_id: claimId, p_holder_id: this.workerLeaseHolderId,
+          };
+          const messageId = telegramMessage?.message_id;
           const completed = await this.request("alert_delivery_complete", () =>
-            this.supabase.rpc("complete_alert_delivery_with_worker_lease", {
-              p_alert_id: alert.id,
-              p_arm_generation: alert.arm_generation,
-              p_claim_id: claimId,
-              p_holder_id: this.workerLeaseHolderId,
-            }),
+            this.telegramRearmEnabled && Number.isSafeInteger(messageId) && messageId > 0
+              ? this.supabase.rpc("complete_telegram_alert_with_worker_lease", { ...completion, p_message_id: messageId })
+              : this.supabase.rpc("complete_alert_delivery_with_worker_lease", completion),
           );
           if (!completed) throw new Error("The delivery claim could not be completed.");
           console.info("alert_triggered", { sequence, marketId: alert.market_id, completionMs: this.now() - acceptedAt });
