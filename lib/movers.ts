@@ -59,7 +59,7 @@ export function bucketStart(timestampMs: number) {
 }
 
 function finiteProbability(value: number | string | null | undefined) {
-  if (value == null) return null;
+  if (value == null || (typeof value === "string" && value.trim() === "")) return null;
   const numeric = Number(value);
   return Number.isFinite(numeric) && numeric >= 0 && numeric <= 1 ? numeric : null;
 }
@@ -103,7 +103,7 @@ export function calculateMovers({
   const movers: Mover[] = [];
   for (const market of markets) {
     const currentProbability = finiteProbability(market.yesPrice);
-    if (currentProbability == null) continue;
+    if (currentProbability == null || market.priceQuality === "unverified") continue;
 
     const closesAt = market.closesAt ? Date.parse(market.closesAt) : Number.NaN;
     if (Number.isFinite(closesAt) && closesAt <= currentAt) continue;
@@ -117,12 +117,24 @@ export function calculateMovers({
     const historicalContinuityStartedAt = Date.parse(historical.continuity_started_at);
     const historicalBucketAt = Date.parse(historical.bucket_at);
     const closestDistance = Math.abs(historicalAt - targetAt);
+    // A daily delta compares two qualified endpoint prices, not the path
+    // between them. A reconnect starts a new segment without changing the
+    // contract. Keep shorter windows and non-live fallback data strict.
+    const sameSegment = historicalContinuityStartedAt === continuityStartedAt;
+    if (!sameSegment) {
+      const liveAt = Date.parse(market.priceObservedAt ?? "");
+      if (
+        window !== "24h" || market.priceQuality !== "qualified" ||
+        !Number.isFinite(liveAt) || liveAt < currentAt || liveAt > now ||
+        now - liveAt > CURRENT_OBSERVATION_MAX_AGE_MS || historicalAt >= continuityStartedAt
+      ) continue;
+    }
     if (
       historical.market_id !== market.id || historical.market_identity_key !== market.identityKey ||
       !new RegExp(`^hip4:${market.id}:[0-9a-f]{64}$`).test(market.identityKey) ||
       !Number.isFinite(historicalAt) || !Number.isFinite(historicalIngestedAt) ||
       !Number.isFinite(historicalContinuityStartedAt) || historicalBucketAt !== bucketStart(historicalAt) ||
-      historicalContinuityStartedAt !== continuityStartedAt || historicalAt < continuityStartedAt ||
+      historicalAt < historicalContinuityStartedAt ||
       historicalAt > historicalIngestedAt || historicalIngestedAt - historicalAt > QUALIFIED_BOOK_MAX_AGE_MS ||
       historicalIngestedAt > currentAt ||
       historicalAt >= currentAt || closestDistance > toleranceMs

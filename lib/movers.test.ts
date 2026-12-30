@@ -165,6 +165,25 @@ describe("HIP-4 mover calculation", () => {
     expect(calculate("1h", [market()], [{ ...baseline, market_identity_key: `hip4:101:${"b".repeat(64)}` }])).toEqual([]);
   });
 
+  it("compares qualified 24h endpoints across a restart without bridging an alert crossing", () => {
+    const current = market({ priceQuality: "qualified", priceContinuityStartedAt: new Date(CURRENT_AT - 30_000).toISOString() });
+    const past = observation("101", 0.55, CURRENT_AT - 86_400_000);
+    expect(calculate("24h", [current], [past])).toMatchObject([{ deltaPoints: 5 }]);
+    expect(calculate("24h", [current], [{ ...past, yes_probability: 0.6 }])).toMatchObject([{ deltaPoints: 0 }]);
+    expect(calculate("24h", [current], [])).toEqual([]);
+    expect(calculate("24h", [{ ...current, priceQuality: "unverified" }], [past])).toEqual([]);
+    expect(calculate("24h", [current], [{ ...past, market_identity_key: `hip4:101:${"b".repeat(64)}` }])).toEqual([]);
+    expect(calculate("24h", [current], [{ ...past, continuity_started_at: past.ingested_at }])).toEqual([]);
+    expect(calculate("24h", [current], [observation("101", 0.55, CURRENT_AT - 86_400_000 - 600_001)])).toEqual([]);
+    expect(calculate("24h", [current], [past, past])).toEqual([]);
+    expect(calculate("24h", [current], [{ ...past, yes_probability: "" }])).toEqual([]);
+    expect(calculate("24h", [{ ...current, priceObservedAt: new Date(CURRENT_AT - 61_000).toISOString() }], [past])).toEqual([]);
+    expect(calculate("24h", [{ ...current, priceObservedAt: new Date(CURRENT_AT + 1).toISOString() }], [past])).toEqual([]);
+    const sameSegment = market({ priceQuality: "unverified" });
+    expect(calculate("24h", [sameSegment], [past])).toEqual([]);
+    expect(calculate("5m", [current], [observation("101", 0.55, CURRENT_AT - 300_000)])).toEqual([]);
+  });
+
   it("does not call an out-of-tolerance observation an exact move", () => {
     const result = calculate("1h", [market()], [
       observation("101", 0.5, CURRENT_AT - 66 * 60_000),

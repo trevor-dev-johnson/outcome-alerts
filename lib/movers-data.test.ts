@@ -16,6 +16,7 @@ import {
   getMoversSnapshot,
   MOVERS_HISTORY_MAX_CONCURRENCY,
 } from "./movers-data";
+import { deriveMarketMovements24h } from "./market-movements";
 import { MAX_MOVER_TOTAL_MARKET_IDS, type MoverWindow } from "./movers";
 
 const FETCHED_AT = "2026-09-30T12:00:00.000Z";
@@ -257,6 +258,22 @@ describe("public Movers data access", () => {
     mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
 
     expect(await getMoversSnapshot("1h")).toMatchObject({ state: "upstream-error", movers: [] });
+  });
+
+  it("restores live 24h Movers and Markets after a feed reset using the same qualified endpoints", async () => {
+    const snapshot = {
+      ...marketSnapshot(), source: "live" as const, volume24hUsd: null,
+      markets: [{ ...marketSnapshot().markets[0], priceQuality: "qualified" as const,
+        priceContinuityStartedAt: "2026-09-30T11:59:50.000Z" }],
+    };
+    mocks.getMarketsWithFallback.mockResolvedValue(snapshot);
+    const rpc = vi.fn(async (_name: string, args: Parameters<typeof historyForRpcArgs>[0]) =>
+      ({ data: historyForRpcArgs(args), error: null }));
+    mocks.createPublicClient.mockReturnValue({ rpc });
+    const movers = await getMoversSnapshot("24h");
+    expect(movers).toMatchObject({ state: "live", movers: [{ marketId: "101", deltaPoints: 10 }] });
+    const shared = await getMoversSnapshot("24h", Date.now(), snapshot);
+    expect(deriveMarketMovements24h(snapshot, shared)["101"]).toMatchObject({ deltaPoints: 10, direction: "up" });
   });
 
   it("does not manufacture movement when fresh data recovers after a continuity gap", async () => {
