@@ -1,8 +1,9 @@
+import type { AlertContextCache } from "./alert-context";
 import { randomUUID } from "node:crypto";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Bot } from "grammy";
 import { didCrossThreshold } from "@/lib/alerts/evaluate";
-import type { Alert } from "@/lib/types";
+import type { Alert, Market } from "@/lib/types";
 import { defaultSupabaseRetryOptions, type RetryOptions, withRetry } from "./retry";
 import { classifyTelegramSendFailure, sendAlert } from "./telegram";
 import { privacySafeError } from "./logging";
@@ -15,6 +16,7 @@ const BASELINE_RETRY_COOLDOWN_MS = 30_000;
 export type AlertSyncSource = "startup" | "poll" | "realtime" | "reconnect";
 
 interface AlertEvaluatorOptions {
+  alertContext?: AlertContextCache;
   retry?: Partial<RetryOptions>;
   baselineCheckpointMs?: number;
   baselineRetryCooldownMs?: number;
@@ -45,6 +47,7 @@ export class AlertEvaluator {
   private readonly checkpointing = new Set<string>();
   private deliverySequence = 0;
   private shuttingDown = false;
+  private readonly alertContext?: AlertContextCache;
   private readonly retry: RetryOptions;
   private readonly baselineCheckpointMs: number;
   private readonly baselineRetryCooldownMs: number;
@@ -61,6 +64,7 @@ export class AlertEvaluator {
     private readonly bot: Bot,
     options: AlertEvaluatorOptions = {},
   ) {
+    this.alertContext = options.alertContext;
     this.retry = { ...defaultSupabaseRetryOptions, ...options.retry };
     this.baselineCheckpointMs = options.baselineCheckpointMs ?? BASELINE_CHECKPOINT_MS;
     this.baselineRetryCooldownMs = options.baselineRetryCooldownMs ?? BASELINE_RETRY_COOLDOWN_MS;
@@ -187,6 +191,7 @@ export class AlertEvaluator {
   }
 
   async onPrice(coin: string, currentPrice: number, options: {
+    market?: Market;
     quoteObservedAt?: number;
     quoteReceivedAt?: number;
     allowCrossing?: boolean;
@@ -201,7 +206,7 @@ export class AlertEvaluator {
     const operation = Promise.allSettled(
       matching.map((alert) => this.evaluateOne(alert, currentPrice,
         options.alertContinuityBreak ?? (options.allowCrossing === false ? "continuity-break" : null),
-        options.quoteObservedAt, options.quoteReceivedAt)),
+        options.quoteObservedAt, options.quoteReceivedAt, options.market)),
     ).then(() => undefined);
     this.inFlight.add(operation);
     try { await operation; }
@@ -222,6 +227,7 @@ export class AlertEvaluator {
     continuityBreak: AlertContinuityBreak | "continuity-break" | null,
     quoteObservedAt?: number,
     quoteReceivedAt?: number,
+    market?: Market,
   ) {
     if (this.shuttingDown || !this.canEvaluate(alert)) return;
     const arm = `${alert.id}:${alert.arm_generation}`;
@@ -291,10 +297,14 @@ export class AlertEvaluator {
               return;
             }
           }
+          let context;
+          try {
+            if (market) context = this.alertContext?.lookup(alert, market, currentPrice, detectedAt);
+          } catch { console.warn("alert_context_unavailable"); }
           phase = "telegram";
           this.onDeliveryAttempt();
           const sendingAt = this.now();
-          await sendAlert(this.bot, String(chatId), alert, currentPrice);
+          await sendAlert(this.bot, String(chatId), alert, currentPrice, context);
           phase = "completion";
           const acceptedAt = this.now();
           // Telegram API success is observable. Device delivery is not.
@@ -305,6 +315,8 @@ export class AlertEvaluator {
             receiptToDetectionMs,
             claimMs: claimedAt - detectedAt,
             preSendMs: sendingAt - claimedAt,
+            outcomeLink: Boolean(context?.url),
+            movementWindows: Object.keys(context?.moves ?? {}),
             telegramMs: acceptedAt - sendingAt,
             detectionToAcceptanceMs: acceptedAt - detectedAt,
           });

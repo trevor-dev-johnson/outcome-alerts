@@ -500,7 +500,7 @@ describe("AlertEvaluator delivery claims", () => {
     await evaluator.onPrice("#10", 0.6, { quoteObservedAt: clock - 45, quoteReceivedAt: clock - 3 });
     expect(console.info).toHaveBeenCalledWith("alert_telegram_accepted", {
       marketId: "1", sequence: 1, quoteAgeMs: 45, receiptToDetectionMs: 3, claimMs: 120,
-      preSendMs: 0, telegramMs: 260, detectionToAcceptanceMs: 380,
+      preSendMs: 0, outcomeLink: false, movementWindows: [], telegramMs: 260, detectionToAcceptanceMs: 380,
     });
     expect(console.info).toHaveBeenCalledWith("alert_triggered", { sequence: 1, marketId: "1", completionMs: 900 });
   });
@@ -556,6 +556,7 @@ describe("AlertEvaluator delivery claims", () => {
     expect(database.claims.size).toBe(1);
     expect(sendMessage).toHaveBeenCalledTimes(1);
     expect(sendMessage).toHaveBeenCalledWith("123456", expect.any(String), {
+      parse_mode: "HTML", link_preview_options: { is_disabled: true },
       reply_markup: {
         inline_keyboard: [[{
           text: "View on oddsUp",

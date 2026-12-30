@@ -1,3 +1,4 @@
+import { AlertContextCache } from "./alert-context";
 import { createClient } from "@supabase/supabase-js";
 import { requireServerEnv } from "@/lib/env";
 import { subscribeToAlertSignals } from "./alert-signals";
@@ -28,8 +29,9 @@ async function main() {
   const lease = createSupabaseWorkerLease(supabase);
   const bot = createTelegramBot(requireServerEnv("TELEGRAM_BOT_TOKEN"), supabase, lease.holderId);
   const prices = new QualifiedMarketPipeline();
+  const alertContext = new AlertContextCache();
   const evaluator = new AlertEvaluator(supabase, bot, {
-    delivery,
+    delivery, alertContext,
     requireFreshBaseline: true,
     onDeliveryAttempt: () => health.recordDeliveryAttempt(),
     workerLeaseHolderId: lease.holderId,
@@ -47,11 +49,14 @@ async function main() {
       if (isMarketMetadataIntegrityError(error)) health.recordIdentityConflict();
       throw error;
     }
-    recordedMarkets = prices.qualifiedMarkets();
-    return prices.snapshotMarkets();
+    const markets = prices.snapshotMarkets();
+    if (radar) recordedMarkets = markets.filter(market => market.priceQuality === "qualified");
+    if (deliveryMode !== "suspended") alertContext.refresh(markets);
+    return markets;
   };
   const history = new MarketHistoryRecorder(
-    createSupabaseMarketHistoryStore(supabase, lease.holderId),
+    createSupabaseMarketHistoryStore(supabase, lease.holderId,
+      deliveryMode !== "suspended" ? rows => alertContext.record(rows) : undefined),
     loadQualifiedMarkets,
   );
   const stream = new HyperliquidStream(process.env.HYPERLIQUID_WS_URL ?? "wss://api.hyperliquid.xyz/ws", (quote) => {
@@ -64,6 +69,7 @@ async function main() {
     const alertOptions = {
       alertContinuityBreak: update.alertContinuityBreak,
       marketIdentityKey: update.market.identityKey,
+      market: update.market,
       quoteObservedAt: quote.observedAt,
       quoteReceivedAt: receivedAt,
     };

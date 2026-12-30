@@ -1,3 +1,4 @@
+import type { AlertContext } from "./alert-context";
 import { createHash } from "node:crypto";
 import { Bot, GrammyError } from "grammy";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -29,17 +30,47 @@ export function classifyTelegramSendFailure(error: unknown) {
   return error instanceof GrammyError ? "rejected" as const : "ambiguous" as const;
 }
 
-export async function sendAlert(bot: Bot, chatId: string, alert: Alert, currentPrice: number) {
-  const direction = alert.operator === "above" ? "above" : "below";
-  const text = ["🚨 oddsup alert", "", alert.market_name, "", `${alert.outcome} crossed ${direction} ${formatProbability(alert.threshold)}.`, `At crossing: ${formatProbability(currentPrice)}`].join("\n");
-  if (!/^(0|[1-9]\d*)$/.test(alert.market_id) || !Number.isSafeInteger(Number(alert.market_id))) {
-    await bot.api.sendMessage(chatId, text);
-    return;
-  }
+function escapeHtml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+}
 
+export function renderAlert(alert: Alert, price: number, context?: AlertContext) {
+  const market = context?.market;
+  const name = (market?.name || alert.market_name).replace(/\s+/g, " ").trim() || "Market alert";
+  const match = market?.category === "Sports" && name.length < 300
+    ? /^Will (.+?) beat (.+?) on (.+)\?$/.exec(name) : null;
+  const title = match ? match[1] + " vs " + match[2].replace(" in ", " · ") + " · " + match[3] : name;
+  const side = match ? match[1] + (alert.outcome === "YES" ? " to win" : " not to win") : alert.outcome;
+  const above = alert.operator === "above";
+  const lines = [
+    "<b>" + escapeHtml(Array.from(title).slice(0, 420).join("")) + "</b>",
+    "",
+    (above ? "📈 " : "📉 ") + "<b>" + escapeHtml(side) + " · " + formatProbability(price) + " at crossing</b>",
+    "Crossed " + alert.operator + " " + formatProbability(alert.threshold),
+  ];
+  const moves: string[] = [];
+  for (const period of ["1h", "24h"] as const) {
+    const delta = context?.moves[period];
+    if (delta == null || !Number.isFinite(delta)) continue;
+    const rounded = Number(delta.toFixed(1));
+    moves.push(period + " " + (rounded > 0 ? "+" : "") + rounded.toFixed(1) + " pp");
+  }
+  if (moves.length) lines.push("", moves.join("   ·   "));
+  const footer = [market?.venue === "out" ? "Outcome" : "", market?.category, "One-time alert"].filter(Boolean);
+  lines.push("", "<i>" + escapeHtml(footer.join(" · ")) + "</i>");
+  const buttons = [];
+  if (/^(0|[1-9]\d*)$/.test(alert.market_id) && Number.isSafeInteger(Number(alert.market_id))) {
+    if (context?.url) buttons.push([{ text: "Open on Outcome ↗", url: context.url }]);
+    buttons.push([{ text: "View on oddsUp", url: SITE_URL + "/markets/" + alert.market_id }]);
+  }
+  return { text: lines.join("\n"), buttons };
+}
+
+export async function sendAlert(bot: Bot, chatId: string, alert: Alert, currentPrice: number, context?: AlertContext) {
+  const { text, buttons } = renderAlert(alert, currentPrice, context);
   await bot.api.sendMessage(chatId, text, {
-    reply_markup: {
-      inline_keyboard: [[{ text: "View on oddsUp", url: `${SITE_URL}/markets/${alert.market_id}` }]],
-    },
+    parse_mode: "HTML",
+    link_preview_options: { is_disabled: true },
+    reply_markup: buttons.length ? { inline_keyboard: buttons } : undefined,
   });
 }

@@ -278,3 +278,19 @@ describe("market history recorder", () => {
     });
   });
 });
+
+it("passes only confirmed complete inserts to the notification history cache", async () => {
+  const rpc = vi.fn()
+    .mockResolvedValueOnce({ data: 1, error: null })
+    .mockResolvedValueOnce({ data: 0, error: null })
+    .mockResolvedValueOnce({ data: null, error: new Error("lease expired") });
+  const received = vi.fn();
+  const store = createSupabaseMarketHistoryStore(
+    { rpc } as unknown as Parameters<typeof createSupabaseMarketHistoryStore>[0], "holder", received,
+  );
+  const rows = [{} as MarketHistoryRow];
+  await store.insertBucket(rows);
+  await store.insertBucket(rows);
+  await expect(store.insertBucket(rows)).rejects.toThrow("lease expired");
+  expect(received).toHaveBeenCalledExactlyOnceWith(rows);
+});

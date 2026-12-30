@@ -59,14 +59,18 @@ export interface MarketHistoryStore {
 export function createSupabaseMarketHistoryStore(
   supabase: SupabaseClient,
   workerLeaseHolderId: string,
+  onInserted?: (rows: MarketHistoryRow[]) => void,
 ): MarketHistoryStore {
   return {
     async insertBucket(rows) {
-      const { error } = await supabase.rpc("insert_history_with_worker_lease", {
+      const { data, error } = await supabase.rpc("insert_history_with_worker_lease", {
         p_holder_id: workerLeaseHolderId,
         p_rows: rows,
       });
       if (error) throw error;
+      // The RPC returns a count. With a partial insert we cannot identify the
+      // rows that conflicted with existing buckets, so omit that batch.
+      if (data === rows.length) onInserted?.(rows);
     },
     async publishCurrentSnapshot(observedAt, rows) {
       const { error } = await supabase.rpc("publish_worker_market_snapshot_with_worker_lease", {

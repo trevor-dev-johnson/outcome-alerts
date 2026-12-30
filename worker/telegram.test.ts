@@ -29,6 +29,7 @@ describe("sendAlert", () => {
     await sendAlert(bot, "123", alert("1473"), 0.61);
 
     expect(sendMessage).toHaveBeenCalledWith("123", expect.stringContaining("Will the test pass?"), {
+      parse_mode: "HTML", link_preview_options: { is_disabled: true },
       reply_markup: {
         inline_keyboard: [[{
           text: "View on oddsUp",
@@ -44,7 +45,7 @@ describe("sendAlert", () => {
 
     await sendAlert(bot, "123", alert("not-a-market"), 0.61);
 
-    expect(sendMessage).toHaveBeenCalledWith("123", expect.stringContaining("Will the test pass?"));
+    expect(sendMessage).toHaveBeenCalledWith("123", expect.stringContaining("Will the test pass?"), expect.objectContaining({ reply_markup: undefined }));
   });
 
   it("links a NO alert to the same oddsUp market page", async () => {
@@ -54,6 +55,7 @@ describe("sendAlert", () => {
     await sendAlert(bot, "123", alert("1473", "NO"), 0.39);
 
     expect(sendMessage).toHaveBeenCalledWith("123", expect.any(String), {
+      parse_mode: "HTML", link_preview_options: { is_disabled: true },
       reply_markup: {
         inline_keyboard: [[expect.objectContaining({
           url: "https://oddsup.xyz/markets/1473",
