@@ -7,6 +7,7 @@ import type { Alert } from "@/lib/types";
 import { privacySafeError } from "./logging";
 import { formatProbability } from "@/lib/format";
 import { SITE_URL } from "@/lib/site";
+import { parseDescriptor } from "@/lib/market-identity";
 import { rearmCallbackData, registerTelegramRearm } from "./telegram-rearm";
 
 export function createTelegramBot(token: string, supabase: SupabaseClient, workerLeaseHolderId: string, rearmEnabled = false) {
@@ -15,14 +16,14 @@ export function createTelegramBot(token: string, supabase: SupabaseClient, worke
     const sender = ctx.from;
     if (!sender) { await ctx.reply("Telegram could not identify this account. Please try again."); return; }
     const connectionToken = ctx.match?.trim();
-    if (!connectionToken) { await ctx.reply("Open oddsup settings first, then tap Connect Telegram."); return; }
+    if (!connectionToken) { await ctx.reply("Open oddsUp settings first, then tap Connect Telegram."); return; }
     const tokenHash = createHash("sha256").update(connectionToken).digest("hex");
     const { data, error } = await supabase.rpc("consume_telegram_connection_token_with_worker_lease", {
       p_token_hash: tokenHash, p_telegram_user_id: String(sender.id), p_telegram_chat_id: String(ctx.chat.id), p_telegram_username: sender.username ?? null,
       p_holder_id: workerLeaseHolderId,
     });
-    if (error || !data) { console.warn("telegram_connection_rejected", { error: privacySafeError(error) }); await ctx.reply("This connection link is invalid or expired. Create a new one in oddsup settings."); return; }
-    await ctx.reply("✅ Telegram connected. Your oddsup alerts will arrive here.");
+    if (error || !data) { console.warn("telegram_connection_rejected", { error: privacySafeError(error) }); await ctx.reply("This connection link is invalid or expired. Create a new one in oddsUp settings."); return; }
+    await ctx.reply("✅ Telegram connected. Your oddsUp alerts will arrive here.");
   });
   registerTelegramRearm(bot, supabase, workerLeaseHolderId, rearmEnabled);
   bot.catch((error) => console.error("telegram_bot_error", { error: privacySafeError(error.error) }));
@@ -41,9 +42,33 @@ const crossingProbabilityFormats = [2, 3, 4].map(maximumFractionDigits => new In
   style: "percent", minimumFractionDigits: 1, maximumFractionDigits,
 }));
 
+const instruments = new Map([
+  ["xyz:GOLD", ["Gold", "Commodities"]],
+  ["xyz:CL", ["WTI Crude Oil", "Commodities"]],
+  ["BTC", ["Bitcoin", "Crypto"]],
+  ["ETH", ["Ethereum", "Crypto"]],
+  ["SOL", ["Solana", "Crypto"]],
+  ["ZEC", ["Zcash", "Crypto"]],
+]);
+
+function describeMarket(name: string, context?: AlertContext) {
+  const market = context?.market;
+  const category = market?.category === "Other" ? undefined : market?.category;
+  try {
+    const descriptor = parseDescriptor(market?.description);
+    const symbol = descriptor.perp ?? descriptor.underlying;
+    const instrument = instruments.get(symbol);
+    // Only replace the leading subject of the canonical price-market name.
+    if (instrument && (name.startsWith("Will " + symbol + " be above ") || name.startsWith("Will " + symbol + " touch "))) {
+      return { name: "Will " + instrument[0] + name.slice(5 + symbol.length), category: instrument[1] };
+    }
+  } catch { /* Optional metadata can be omitted. */ }
+  return { name, category };
+}
+
 export function renderAlert(alert: Alert, price: number, context?: AlertContext, claimId?: string) {
   const market = context?.market;
-  const name = (market?.name || alert.market_name).replace(/\s+/g, " ").trim() || "Market alert";
+  const { name, category } = describeMarket((market?.name || alert.market_name).replace(/\s+/g, " ").trim() || "Market alert", context);
   const match = market?.category === "Sports" && name.length < 300
     ? /^Will (.+?) beat (.+?) on (.+)\?$/.exec(name) : null;
   const title = match ? match[1] + " vs " + match[2].replace(" in ", " · ") + " · " + match[3] : name;
@@ -70,11 +95,11 @@ export function renderAlert(alert: Alert, price: number, context?: AlertContext,
     const delta = context?.moves[period];
     if (delta == null || !Number.isFinite(delta)) continue;
     const rounded = Number(delta.toFixed(1));
-    moves.push(period + " " + (rounded > 0 ? "+" : "") + rounded.toFixed(1) + " pp");
+    moves.push(period + " " + (rounded > 0 ? "+" : rounded < 0 ? "−" : "") + Math.abs(rounded).toFixed(1) + " pp");
   }
-  if (moves.length) lines.push("", moves.join("   ·   "));
-  const footer = [market?.venue === "out" ? "Outcome" : "", market?.category, "One-time alert"].filter(Boolean);
-  lines.push("", "<i>" + escapeHtml(footer.join(" · ")) + "</i>");
+  if (moves.length) lines.push("", moves.join(" · "));
+  const footer = [market?.venue === "out" ? "Outcome" : "", category].filter(Boolean);
+  if (footer.length) lines.push("", "<i>" + escapeHtml(footer.join(" · ")) + "</i>");
   const buttons: InlineKeyboardButton[][] = [];
   if (/^(0|[1-9]\d*)$/.test(alert.market_id) && Number.isSafeInteger(Number(alert.market_id))) {
     if (context?.url) buttons.push([{ text: "Open on Outcome ↗", url: context.url }]);
@@ -87,7 +112,10 @@ export function renderAlert(alert: Alert, price: number, context?: AlertContext,
 }
 
 export async function sendAlert(bot: Bot, chatId: string, alert: Alert, currentPrice: number, context?: AlertContext, claimId?: string) {
-  const { text, buttons } = renderAlert(alert, currentPrice, context, claimId);
+  let rendered;
+  try { rendered = renderAlert(alert, currentPrice, context, claimId); }
+  catch { rendered = renderAlert(alert, currentPrice, undefined, claimId); }
+  const { text, buttons } = rendered;
   return bot.api.sendMessage(chatId, text, {
     parse_mode: "HTML",
     link_preview_options: { is_disabled: true },

@@ -110,3 +110,20 @@ describe("classifyTelegramSendFailure", () => {
     expect(classifyTelegramSendFailure(new Error("timeout"))).toBe("ambiguous");
   });
 });
+
+it.each([
+  ["xyz:GOLD", "Gold", "Commodities"], ["xyz:CL", "WTI Crude Oil", "Commodities"],
+  ["BTC", "Bitcoin", "Crypto"], ["ZEC", "Zcash", "Crypto"],
+])("uses the verified %s instrument without changing the contract", (symbol, name, category) => {
+  const a = alert("1473", "NO");
+  const message = renderAlert(a, .61, {
+    market: { id: "1473", name: "Will " + symbol + " be above $3,546.10 on Dec 30, 2026?",
+      description: "perp:" + symbol + "|time:20261230-2200", category: "Other", venue: "out",
+      closesAt: "2026-12-30T22:00:00Z", yesCoin: "#14730", noCoin: "#14731", yesPrice: null, noPrice: null },
+    moves: { "1h": -4.2, "24h": 0 },
+  });
+  expect(message.text).toContain("Will " + name + " be above $3,546.10 on Dec 30, 2026?");
+  expect(message.text).toContain("Outcome · " + category);
+  expect(message.text).toContain("1h −4.2 pp · 24h 0.0 pp");
+  expect(message.text).not.toMatch(/Closes in|One-time alert/);
+});

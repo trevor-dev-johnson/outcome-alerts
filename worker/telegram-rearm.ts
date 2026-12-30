@@ -82,7 +82,9 @@ export function registerTelegramRearm(bot: Bot, supabase: SupabaseClient, holder
           entities, reply_markup, link_preview_options: { is_disabled: true },
         });
       } else {
-        await ctx.editMessageReplyMarkup({ reply_markup });
+        await ctx.editMessageText(message.text + "\n\n" + rearmedFooter, {
+          entities: message.entities, reply_markup, link_preview_options: { is_disabled: true },
+        });
       }
       console.info("telegram_rearm_message_updated", { durationMs: Math.round(performance.now() - startedAt) });
     } catch (error) {
