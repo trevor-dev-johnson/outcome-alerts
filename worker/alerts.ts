@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RealtimePostgresChangesPayload, SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Bot } from "grammy";
 import { didCrossThreshold } from "@/lib/alerts/evaluate";
 import type { Alert } from "@/lib/types";
@@ -12,7 +12,7 @@ import type { AlertContinuityBreak } from "./price-pipeline";
 const BASELINE_CHECKPOINT_MS = 5 * 60_000;
 const BASELINE_RETRY_COOLDOWN_MS = 30_000;
 
-export type AlertSyncSource = "startup" | "poll" | "realtime";
+export type AlertSyncSource = "startup" | "poll" | "realtime" | "reconnect";
 
 interface AlertEvaluatorOptions {
   retry?: Partial<RetryOptions>;
@@ -109,28 +109,6 @@ export class AlertEvaluator {
     return !this.shuttingDown && matches?.length === 1
       && row?.id === alertId && row.user_id === userId && row.status === "active"
       && row.arm_generation === alert.arm_generation && row.market_identity_key === alert.market_identity_key;
-  }
-
-  needsRealtimeRefresh(change: RealtimePostgresChangesPayload<Record<string, unknown>>) {
-    if (this.delivery.mode === "suspended" || this.shuttingDown) return false;
-    const row = change.eventType === "DELETE" ? change.old : change.new;
-    if (this.delivery.mode === "canary" && row.id !== this.delivery.alertId) return false;
-
-    // An event can arrive while an older SELECT is in flight. Even when the
-    // alert isn't in memory yet, reconcile inserts, deletes and inactive rows.
-    if (change.eventType !== "UPDATE" || row.status !== "active") return true;
-    const current = typeof row.id === "string" ? this.alerts.get(row.id) : undefined;
-    // Ignore the worker's own checkpoint writes. The database increments the
-    // arm for configuration changes, and canonical fields must still match.
-    return !current
-      || row.arm_generation !== current.arm_generation
-      || row.market_id !== current.market_id
-      || row.market_identity_key !== current.market_identity_key
-      || row.yes_coin !== current.yes_coin
-      || row.no_coin !== current.no_coin
-      || row.outcome !== current.outcome
-      || row.operator !== current.operator
-      || row.threshold !== current.threshold;
   }
 
   async refresh(onNewArm?: (alert: Alert) => void, syncSource: AlertSyncSource = "poll") {

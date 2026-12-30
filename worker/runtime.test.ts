@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AlertSignalReason } from "./alert-signals";
 import { WorkerRuntime } from "./runtime";
 import type { AlertDeliveryMode } from "./config";
 
@@ -30,7 +31,7 @@ function harness(options: {
   deliveryMode?: AlertDeliveryMode;
   catalogCoins?: () => ReadonlySet<string>;
   alertSyncIntervalMs?: number;
-  subscribeToAlertChanges?: (invalidate: () => void) => () => Promise<void>;
+  subscribeToAlertChanges?: (invalidate: (reason: AlertSignalReason) => void) => () => Promise<void>;
 } = {}) {
   const polling = deferred<void>();
   const evaluator = {
@@ -101,7 +102,7 @@ describe("WorkerRuntime graceful shutdown", () => {
   });
 
   it("batches Realtime events, keeps one pending reconciliation, and retains recovery polling", async () => {
-    let invalidate = () => {};
+    let invalidate: (reason: AlertSignalReason) => void = () => {};
     const stop = vi.fn(async () => undefined);
     const gate = deferred<Set<string>>();
     const { runtime, evaluator } = harness({
@@ -110,12 +111,12 @@ describe("WorkerRuntime graceful shutdown", () => {
     });
     await runtime.start();
     evaluator.refresh.mockImplementationOnce(() => gate.promise);
-    for (let index = 0; index < 20; index++) invalidate();
+    for (let index = 0; index < 20; index++) invalidate("signal");
     await vi.advanceTimersByTimeAsync(99);
     expect(evaluator.refresh).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
     expect(evaluator.refresh).toHaveBeenCalledTimes(2);
-    invalidate();
+    invalidate("signal");
     await vi.advanceTimersByTimeAsync(300);
     expect(evaluator.refresh).toHaveBeenCalledTimes(2);
     gate.resolve(new Set(["#10"]));
@@ -125,7 +126,7 @@ describe("WorkerRuntime graceful shutdown", () => {
     expect(evaluator.refresh).toHaveBeenCalledTimes(4);
     await runtime.requestShutdown("SIGTERM");
     expect(stop).toHaveBeenCalledOnce();
-    invalidate();
+    invalidate("signal");
     await vi.advanceTimersByTimeAsync(120);
     expect(evaluator.refresh).toHaveBeenCalledTimes(4);
   });

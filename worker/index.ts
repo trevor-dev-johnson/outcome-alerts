@@ -1,5 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { requireServerEnv } from "@/lib/env";
+import { subscribeToAlertSignals } from "./alert-signals";
 import { AlertEvaluator } from "./alerts";
 import { getAlertDeliveryConfig, getAlertSyncInterval, getRadarDeliveryConfig, getWorkerShutdownTimeout } from "./config";
 import { getSourceCommit, WorkerHealthReporter } from "./health";
@@ -96,18 +97,7 @@ async function main() {
       if (observation.probability == null) stream.primeAlertBaseline(coin);
       else evaluator.seedActivationBaseline(arm, observation.probability);
     },
-    subscribeToAlertChanges: (invalidate) => {
-      const channel = supabase.channel("worker-alert-changes")
-        .on("postgres_changes", { event: "*", schema: "public", table: "alerts" },
-          (change) => { if (evaluator.needsRealtimeRefresh(change)) invalidate(); })
-        .subscribe((status) => {
-          console.info("alert_realtime_status", { status });
-          if (status === "SUBSCRIBED") invalidate();
-        });
-      return async () => {
-        if (await supabase.removeChannel(channel) !== "ok") throw new Error("alert_realtime_unsubscribe_failed");
-      };
-    },
+    subscribeToAlertChanges: (invalidate) => subscribeToAlertSignals(supabase, invalidate),
     radar: radar ? { run: () => radar.run(recordedMarkets), stop: () => radar.stop() } : undefined,
   });
   process.once("SIGINT", () => { void runtime.requestShutdown("SIGINT"); });

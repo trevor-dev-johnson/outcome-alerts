@@ -1,4 +1,5 @@
 import type { Alert } from "@/lib/types";
+import type { AlertSignalReason } from "./alert-signals";
 import type { AlertEvaluator, AlertSyncSource } from "./alerts";
 import type { HyperliquidStream } from "./hyperliquid";
 import type { MarketHistoryRecorder } from "./history";
@@ -33,7 +34,7 @@ type RuntimeOptions = {
   leaseHeartbeatMs: number;
   catalogCoins: () => ReadonlySet<string>;
   onAlertArmed?: (alert: Alert) => void;
-  subscribeToAlertChanges?: (invalidate: () => void) => () => Promise<void>;
+  subscribeToAlertChanges?: (invalidate: (reason: AlertSignalReason) => void) => () => Promise<void>;
   exit?: (code: number) => void;
   radar?: { run: () => Promise<void>; stop: () => void };
 };
@@ -42,7 +43,7 @@ export class WorkerRuntime {
   private acceptingWork = true;
   private alertTimer: ReturnType<typeof setInterval> | null = null;
   private alertChangeTimer: ReturnType<typeof setTimeout> | null = null;
-  private alertChangePending = false;
+  private alertChangePending: AlertSignalReason | null = null;
   private stopAlertChanges: (() => Promise<void>) | null = null;
   private historyTimer: ReturnType<typeof setInterval> | null = null;
   private leaseTimer: ReturnType<typeof setInterval> | null = null;
@@ -72,7 +73,7 @@ export class WorkerRuntime {
     const startup: Promise<void>[] = [];
     if (alertDeliveryEnabled) {
       try {
-        this.stopAlertChanges = this.options.subscribeToAlertChanges?.(() => this.invalidateAlerts()) ?? null;
+        this.stopAlertChanges = this.options.subscribeToAlertChanges?.((reason) => this.invalidateAlerts(reason)) ?? null;
       } catch (error) {
         console.warn("alert_realtime_start_failed", { error: privacySafeError(error) });
       }
@@ -155,13 +156,13 @@ export class WorkerRuntime {
     });
   }
 
-  private invalidateAlerts() {
+  private invalidateAlerts(reason: AlertSignalReason) {
     if (!this.acceptingWork) return;
-    this.alertChangePending = true;
+    if (this.alertChangePending !== "signal") this.alertChangePending = reason;
     if (this.alertChangeTimer || this.activeByName.has("alert_sync")) return;
     this.alertChangeTimer = setTimeout(() => {
       this.alertChangeTimer = null;
-      void this.syncAlerts("realtime");
+      void this.syncAlerts();
     }, ALERT_CHANGE_BATCH_MS);
   }
 
@@ -169,16 +170,18 @@ export class WorkerRuntime {
     return this.runTracked("alert_sync", async () => {
       if (this.alertChangeTimer) clearTimeout(this.alertChangeTimer);
       this.alertChangeTimer = null;
-      const syncSource = this.alertChangePending ? "realtime" : source;
-      this.alertChangePending = false;
+      const reason = this.alertChangePending;
+      const syncSource = reason === "signal" ? "realtime" : reason ?? source;
+      this.alertChangePending = null;
       const arms: Alert[] = [];
       this.alertCoins = await this.evaluator.refresh((arm) => arms.push(arm), syncSource);
       this.updateStreamCoins();
       if (this.acceptingWork) {
         for (const arm of arms) this.options.onAlertArmed?.(arm);
+        if (reason === "signal") console.info("alert_signal_reconciled");
       }
     }).finally(() => {
-      if (this.alertChangePending) this.invalidateAlerts();
+      if (this.alertChangePending) this.invalidateAlerts(this.alertChangePending);
     });
   }
 
