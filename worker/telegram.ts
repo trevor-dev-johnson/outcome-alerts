@@ -34,9 +34,9 @@ function escapeHtml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-const preciseProbability = new Intl.NumberFormat("en-US", {
-  style: "percent", minimumFractionDigits: 1, maximumFractionDigits: 4,
-});
+const crossingProbabilityFormats = [2, 3, 4].map(maximumFractionDigits => new Intl.NumberFormat("en-US", {
+  style: "percent", minimumFractionDigits: 1, maximumFractionDigits,
+}));
 
 export function renderAlert(alert: Alert, price: number, context?: AlertContext) {
   const market = context?.market;
@@ -49,9 +49,12 @@ export function renderAlert(alert: Alert, price: number, context?: AlertContext)
   let threshold = formatProbability(alert.threshold);
   let atCrossing = formatProbability(price);
   if (atCrossing === threshold && price !== alert.threshold && Number.isFinite(price)) {
-    threshold = preciseProbability.format(alert.threshold);
-    const precise = preciseProbability.format(price);
-    atCrossing = precise === threshold ? "≈" + threshold : precise;
+    for (const format of crossingProbabilityFormats) {
+      threshold = format.format(alert.threshold);
+      atCrossing = format.format(price);
+      if (atCrossing !== threshold) break;
+    }
+    if (atCrossing === threshold) atCrossing = "≈" + threshold;
   }
   const lines = [
     "<b>" + escapeHtml(Array.from(title).slice(0, 420).join("")) + "</b>",

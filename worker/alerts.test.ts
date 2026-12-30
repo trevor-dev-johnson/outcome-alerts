@@ -752,6 +752,36 @@ describe("AlertEvaluator delivery claims", () => {
 });
 
 describe("AlertEvaluator baseline persistence", () => {
+  it.each([
+    ["YES", "above", "#10", 0.4, 0.6],
+    ["NO", "above", "#11", 0.4, 0.6],
+    ["YES", "below", "#10", 0.6, 0.4],
+    ["NO", "below", "#11", 0.6, 0.4],
+  ] as const)("requires a fresh baseline and a genuine recross after re-arming %s %s", async (outcome, operator, coin, before, after) => {
+    const database = new FakeSupabase([alert({ outcome, operator })]);
+    const first = setup(database, { requireFreshBaseline: true });
+    await first.evaluator.refresh(undefined, "realtime");
+    await first.evaluator.onPrice(coin, before);
+    await first.evaluator.onPrice(coin, after);
+    expect(first.sendMessage).toHaveBeenCalledTimes(1);
+
+    database.rearmAlert();
+    database.alerts[0].updated_at = new Date(100).toISOString();
+    const replacement = setup(database, { requireFreshBaseline: true });
+    await replacement.evaluator.refresh(undefined, "poll");
+    await replacement.evaluator.onPrice(coin, before, { quoteObservedAt: 99 });
+    expect(database.alerts[0].last_observed_price).toBeNull();
+    await replacement.evaluator.onPrice(coin, after, { quoteObservedAt: 100 });
+    await replacement.evaluator.onPrice(coin, after, { quoteObservedAt: 101 });
+    expect(replacement.sendMessage).not.toHaveBeenCalled();
+
+    await replacement.evaluator.onPrice(coin, before, { quoteObservedAt: 102 });
+    await replacement.evaluator.onPrice(coin, after, { quoteObservedAt: 103 });
+    await replacement.evaluator.onPrice(coin, after, { quoteObservedAt: 104 });
+    expect(replacement.sendMessage).toHaveBeenCalledTimes(1);
+    expect(database.alerts[0]).toMatchObject({ arm_generation: 2, status: "triggered" });
+    expect(database.claims.size).toBe(1);
+  });
   it("seeds a new baseline without delivery after a qualified-price continuity gap", async () => {
     const database = new FakeSupabase([alert({ last_observed_price: 0.4 })]);
     const { evaluator, sendMessage } = setup(database);

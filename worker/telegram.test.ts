@@ -24,9 +24,15 @@ function alert(marketId: string, outcome: Alert["outcome"] = "YES"): Alert {
 describe("sendAlert", () => {
   it("retains enough crossing precision to distinguish it from the threshold", () => {
     const below = { ...alert("79725"), operator: "below" as const, threshold: 0.496 };
-    expect(renderAlert(below, 0.4959825).text).toContain("49.5983% at crossing");
+    expect(renderAlert(below, 0.4959825).text).toContain("49.598% at crossing");
     expect(renderAlert(below, 0.4959825).text).toContain("Crossed below 49.6%");
     expect(renderAlert(below, 0.496).text).toContain("Reached the 49.6% threshold");
+    expect(renderAlert(below, 0.4959).text).toContain("49.59% at crossing");
+    expect(renderAlert(below, 0.4959999).text).toContain("≈49.6% at crossing");
+    const aboveNo = { ...alert("79725", "NO"), threshold: 0.504 };
+    const message = renderAlert(aboveNo, 0.5040175).text;
+    expect(message).toContain("NO · 50.402% at crossing");
+    expect(message).toContain("Crossed above 50.4%");
   });
   it("links to the oddsUp page for a valid HIP-4 market", async () => {
     const sendMessage = vi.fn(async () => ({ message_id: 1 }));
