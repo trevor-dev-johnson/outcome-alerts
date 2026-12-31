@@ -88,16 +88,15 @@ async function loadPublicHistory(
 
   const { durationMs, toleranceMs } = MOVER_WINDOW_RULES[window];
   const supabase = createPublicClient();
-  const marketIdBatches = splitIntoBatches(
-    eligibleMarkets.map((market) => market.identityKey!),
-    MAX_MOVER_MARKET_IDS,
-  );
+  const marketBatches = splitIntoBatches(eligibleMarkets, MAX_MOVER_MARKET_IDS);
   const targetAt = new Date(currentAt - durationMs).toISOString();
   const toleranceSeconds = Math.round(toleranceMs / 1_000);
   const batchRows = await mapWithConcurrency(
-    marketIdBatches,
+    marketBatches,
     MOVERS_HISTORY_MAX_CONCURRENCY,
-    async (marketIds, batchIndex) => {
+    async (markets, batchIndex) => {
+      const marketIds = markets.map((market) => market.identityKey!);
+      const guardedHour = window === "1h";
       const { data, error } = await rpcWithTimeout<Array<{
         market_id: unknown;
         market_identity_key: unknown;
@@ -106,10 +105,12 @@ async function loadPublicHistory(
         ingested_at: unknown;
         continuity_started_at: unknown;
         yes_probability: number | string;
-      }>>(supabase, "closest_history_integrity_observations", {
+        comparison_kind?: unknown;
+      }>>(supabase, guardedHour ? "read_guarded_hour_mover_baselines" : "closest_history_integrity_observations", {
         p_market_ids: marketIds,
         p_target_at: targetAt,
         p_tolerance_seconds: toleranceSeconds,
+        ...(guardedHour ? { p_continuity_started_at: markets.map((market) => market.priceContinuityStartedAt) } : {}),
       });
 
       if (error) {
@@ -130,6 +131,7 @@ async function loadPublicHistory(
         ingested_at: String(row.ingested_at),
         continuity_started_at: String(row.continuity_started_at),
         yes_probability: row.yes_probability,
+        ...(guardedHour && row.comparison_kind === "guarded" ? { guarded_hour_endpoint: true } : {}),
       }));
     },
   );
@@ -168,6 +170,7 @@ type DurableMoverRow = {
   historical_ingested_at: unknown;
   historical_continuity_started_at: unknown;
   historical_yes_probability: number | string | null;
+  comparison_kind?: unknown;
 };
 
 function finiteProbability(value: number | string | null) {
@@ -191,8 +194,9 @@ async function loadDurableMoversFallback(
   const supabase = createPublicClient();
   let response: Awaited<ReturnType<typeof rpcWithTimeout<DurableMoverRow[]>>>;
   try {
-    response = await rpcWithTimeout<DurableMoverRow[]>(supabase, "read_history_integrity_movers_fallback", {
-      p_window: window,
+    response = await rpcWithTimeout<DurableMoverRow[]>(supabase, window === "1h"
+      ? "read_guarded_hour_movers_fallback" : "read_history_integrity_movers_fallback", {
+      ...(window === "1h" ? {} : { p_window: window }),
       p_max_age_seconds: MOVERS_LAST_KNOWN_MAX_AGE_MS / 1_000,
     });
   } catch (error) {
@@ -247,7 +251,7 @@ async function loadDurableMoversFallback(
       marketName.length > 500 ||
       yesPrice == null ||
       noPrice == null ||
-      (window === "24h" && Math.abs(yesPrice + noPrice - 1) > 0.000001) ||
+      (window !== "5m" && Math.abs(yesPrice + noPrice - 1) > 0.000001) ||
       !Number.isFinite(continuityStartedAtMs) || continuityStartedAtMs > observedAt ||
       (closesAt != null && !Number.isFinite(closesAtMs)) ||
       (Number.isFinite(closesAtMs) && closesAtMs <= observedAt)
@@ -265,7 +269,7 @@ async function loadDurableMoversFallback(
       noCoin: "",
       yesPrice,
       noPrice,
-      ...(window === "24h" ? { priceQuality: "qualified" as const, priceObservedAt: fetchedAt } : {}),
+      ...(window !== "5m" ? { priceQuality: "qualified" as const, priceObservedAt: fetchedAt } : {}),
       priceContinuityStartedAt: continuityStartedAt,
       closesAt,
     });
@@ -285,6 +289,7 @@ async function loadDurableMoversFallback(
         ingested_at: String(row.historical_ingested_at),
         continuity_started_at: String(row.historical_continuity_started_at),
         yes_probability: row.historical_yes_probability,
+        ...(window === "1h" && row.comparison_kind === "guarded" ? { guarded_hour_endpoint: true } : {}),
       });
     }
   }
@@ -296,6 +301,7 @@ async function loadDurableMoversFallback(
     window,
     now,
     maxCurrentAgeMs: MOVERS_LAST_KNOWN_MAX_AGE_MS,
+    allowGuardedHour: window === "1h",
   });
   if (window !== "24h" && movers.length === 0) return null;
   return {
@@ -373,6 +379,7 @@ async function calculateMoversSnapshot(
     currentObservedAt: marketSnapshot.fetchedAt,
     window,
     now,
+    allowGuardedHour: window === "1h",
   });
   const waitingState = continuityBlocked > 0 ? "rebuilding" : "collecting";
   return {

@@ -28,6 +28,7 @@ export type MarketProbabilityObservation = {
   ingested_at: string;
   continuity_started_at: string;
   yes_probability: number | string;
+  guarded_hour_endpoint?: boolean;
 };
 
 export type Mover = {
@@ -47,6 +48,7 @@ export type Mover = {
   window: MoverWindow;
   currentObservedAt: string;
   historicalObservedAt: string;
+  interruptedMonitoring?: true;
 };
 
 export function parseMoverWindow(value: string | string[] | undefined): MoverWindow {
@@ -71,6 +73,7 @@ export function analyzeMovers({
   window,
   now = Date.now(),
   maxCurrentAgeMs = CURRENT_OBSERVATION_MAX_AGE_MS,
+  allowGuardedHour = false,
 }: {
   markets: Market[];
   observations: MarketProbabilityObservation[];
@@ -78,6 +81,7 @@ export function analyzeMovers({
   window: MoverWindow;
   now?: number;
   maxCurrentAgeMs?: number;
+  allowGuardedHour?: boolean;
 }): { movers: Mover[]; continuityBlocked: number } {
   const currentAt = Date.parse(currentObservedAt);
   const currentAgeMs = now - currentAt;
@@ -130,11 +134,12 @@ export function analyzeMovers({
     ) continue;
     const historicalProbability = finiteProbability(historical.yes_probability);
     if (historicalProbability == null) continue;
-    if (historicalContinuityStartedAt !== continuityStartedAt) {
+    const interrupted = historicalContinuityStartedAt !== continuityStartedAt;
+    if (interrupted) {
       if (historicalAt >= continuityStartedAt) continue;
-      // The history and current endpoint passed validation. Only short windows
-      // require the old observation to belong to the current continuity run.
-      if (window !== "24h") {
+      const guardedHour = window === "1h" && allowGuardedHour &&
+        historical.guarded_hour_endpoint === true && currentAt - continuityStartedAt >= 60_000;
+      if (window !== "24h" && !guardedHour) {
         if (market.priceQuality === "qualified") continuityBlocked += 1;
         continue;
       }
@@ -162,6 +167,7 @@ export function analyzeMovers({
       window,
       currentObservedAt,
       historicalObservedAt: historical.observed_at,
+      ...(window === "1h" && interrupted ? { interruptedMonitoring: true as const } : {}),
     });
   }
 

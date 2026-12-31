@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Bell, TrendingDown, TrendingUp } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Bell, Info, TrendingDown, TrendingUp } from "lucide-react";
 import { MarketSearchField } from "@/components/market-search-field";
 import { MarketSparkline } from "@/components/market-sparkline";
 import { MoversFilterDialog, type MoverMinimum } from "@/components/movers-filter-dialog";
@@ -118,6 +118,15 @@ function Movement({ mover, timeframe = mover.window, showWindow = false }: { mov
     <strong>{signedPoints(mover.deltaPoints)} pp</strong>
     {showWindow && <span>{timeframe}</span>}
   </span>;
+}
+
+function MonitoringInterruption() {
+  return <details className="mover-interruption">
+    <summary aria-label="About this comparison across a monitoring interruption">
+      <Info size={14} aria-hidden="true" />
+    </summary>
+    <p>Both prices were verified. Monitoring was briefly interrupted between them.</p>
+  </details>;
 }
 
 function MoverTrend({
@@ -240,7 +249,11 @@ export function MoversResults({
           { label: "Biggest rise", row: biggestRise, Icon: TrendingUp, direction: "up" as const },
           { label: "Biggest fall", row: biggestFall, Icon: TrendingDown, direction: "down" as const },
         ].map(({ label, row, Icon, direction: highlightDirection }) => <section key={label} className={`movers-highlight movers-highlight-${highlightDirection}`}>
-          <div className="movers-highlight-label"><span><Icon size={15} aria-hidden="true" /></span>{label}<small>{selectedWindow}</small></div>
+          <div className="movers-highlight-label">
+            <span><Icon size={15} aria-hidden="true" /></span>{label}
+            {row?.interruptedMonitoring && <MonitoringInterruption />}
+            <small>{selectedWindow}</small>
+          </div>
           {row ? <>
             <div className="movers-highlight-data">
               <Movement mover={row} timeframe={selectedWindow} />
@@ -303,7 +316,11 @@ export function MoversResults({
         {visibleMovers.map((mover) => <article className={`mover-card mover-card-${mover.direction}`} key={mover.marketId}>
           <span className="mover-rank">#{rankByMarketId.get(mover.marketId)}</span>
           <div className="mover-market-copy">
-            <p className="mover-context"><span className="mover-rank-mobile">#{rankByMarketId.get(mover.marketId)} · </span><span>{mover.category ?? "Outcome market"} · {marketType(mover)}</span></p>
+            <div className="mover-context">
+              <span className="mover-rank-mobile">#{rankByMarketId.get(mover.marketId)} · </span>
+              <span>{mover.category ?? "Outcome market"} · {marketType(mover)}</span>
+              {mover.interruptedMonitoring && <MonitoringInterruption />}
+            </div>
             <Link className="mover-market-link" href={`/markets/${encodeURIComponent(mover.marketId)}`}>{mover.marketName}</Link>
             <p className={`mover-volume ${mover.volume24hUsd == null ? "mover-volume-unavailable" : ""}`}>{formatMoverVolume24hUsd(mover.volume24hUsd)}</p>
           </div>

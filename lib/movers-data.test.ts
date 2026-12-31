@@ -130,10 +130,11 @@ describe("public Movers data access", () => {
     expect(result.state).toBe("live");
     expect(result.movers[0].deltaPoints).toBe(10);
     expect(from).not.toHaveBeenCalled();
-    expect(rpc).toHaveBeenCalledWith("closest_history_integrity_observations", {
+    expect(rpc).toHaveBeenCalledWith("read_guarded_hour_mover_baselines", {
       p_market_ids: [`hip4:101:${"a".repeat(64)}`],
       p_target_at: "2026-09-30T11:00:00.000Z",
       p_tolerance_seconds: 300,
+      p_continuity_started_at: [CONTINUITY_STARTED_AT],
     });
     expect(JSON.stringify(result)).not.toMatch(/user_id|email|telegram|profile|alert/i);
   });
@@ -160,6 +161,56 @@ describe("public Movers data access", () => {
 
     const hour = await getMoversSnapshot("1h", Date.parse(FETCHED_AT));
     expect(hour.sparkline24hByMarket).toEqual({});
+  });
+
+  it("uses an explicitly guarded one-hour baseline in live and durable comparison paths", async () => {
+    const run = "2026-09-30T11:30:00.000Z";
+    const baseline = "2026-09-30T11:00:00.000Z";
+    const primary = marketSnapshot();
+    mocks.getMarketsWithFallback.mockResolvedValue({
+      ...primary,
+      markets: [{ ...primary.markets[0], priceQuality: "qualified", priceContinuityStartedAt: run }],
+    });
+    const rpc = vi.fn(async (name: string, args: Parameters<typeof historyForRpcArgs>[0]) =>
+      name === "read_guarded_hour_movers_fallback" ? {
+        data: durableRows({
+          continuity_started_at: run, historical_bucket_at: baseline, historical_observed_at: baseline,
+          historical_ingested_at: baseline, comparison_kind: "guarded",
+        }), error: null,
+      } : {
+        data: historyForRpcArgs(args).map((row) => ({ ...row, comparison_kind: "guarded" })), error: null,
+      });
+    mocks.createPublicClient.mockReturnValue({ rpc });
+    const live = await getMoversSnapshot("1h");
+    expect(live).toMatchObject({ state: "live", movers: [{ deltaPoints: 10, interruptedMonitoring: true }] });
+
+    mocks.getMarketsWithFallback.mockResolvedValue({
+      ...primary,
+      markets: [{
+        ...primary.markets[0], priceQuality: "qualified",
+        priceContinuityStartedAt: "2026-09-30T11:59:01.000Z",
+      }],
+    });
+    expect(await getMoversSnapshot("1h")).toMatchObject({ state: "rebuilding", movers: [] });
+
+    mocks.getMarketsWithFallback.mockResolvedValue({
+      ...primary,
+      markets: [{ ...primary.markets[0], priceQuality: "qualified", priceContinuityStartedAt: run }],
+    });
+    const short = await getMoversSnapshot("5m");
+    expect(short).toMatchObject({ state: "collecting", movers: [] });
+
+    mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
+    const fallback = await getMoversSnapshot("1h");
+    expect(fallback).toMatchObject({
+      state: "last-known",
+      movers: [{
+        marketId: live.movers[0].marketId, deltaPoints: live.movers[0].deltaPoints,
+        currentProbability: live.movers[0].currentProbability, historicalProbability: live.movers[0].historicalProbability,
+        historicalObservedAt: live.movers[0].historicalObservedAt, interruptedMonitoring: true,
+      }],
+    });
+    expect(rpc).toHaveBeenCalledWith("read_guarded_hour_movers_fallback", { p_max_age_seconds: 600 });
   });
 
   it("rebuilds short-window history only when an otherwise valid baseline predates a reset", async () => {
@@ -398,8 +449,7 @@ describe("public Movers data access", () => {
       insufficientHistoryCount: MAX_MOVER_TOTAL_MARKET_IDS + 1,
     });
     expect(rpc).toHaveBeenCalledOnce();
-    expect(rpc).toHaveBeenCalledWith("read_history_integrity_movers_fallback", {
-      p_window: "1h",
+    expect(rpc).toHaveBeenCalledWith("read_guarded_hour_movers_fallback", {
       p_max_age_seconds: 600,
     });
   });
@@ -460,7 +510,7 @@ describe("public Movers data access", () => {
       p_market_ids: string[];
       p_target_at: string;
     }) => {
-      if (name === "read_history_integrity_movers_fallback") return { data: [], error: null };
+      if (name === "read_guarded_hour_movers_fallback") return { data: [], error: null };
       call += 1;
       return call === 2
         ? { data: null, error: { code: "PGRST500" } }

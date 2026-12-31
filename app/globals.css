@@ -517,6 +517,11 @@ a { color: inherit; text-decoration: none; }
 .mover-rank { color:var(--text-muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .mover-rank-mobile { display:none; }
 .mover-market-copy { min-width:0; }
+.mover-context:has(.mover-interruption),.movers-highlight-label:has(.mover-interruption) { position:relative; }
+.mover-interruption > summary { display:grid; width:26px; min-height:24px; place-items:center; cursor:pointer; list-style:none; }
+.mover-interruption > summary::-webkit-details-marker { display:none; }
+.mover-interruption > summary:hover,.mover-interruption > summary:focus-visible { color:var(--foreground); }
+.mover-interruption > p { position:absolute; z-index:3; top:100%; inset-inline-start:0; width:12rem; margin:0; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:var(--surface-raised); color:var(--foreground); line-height:1.45; }
 .mover-context { display:flex; flex-wrap:wrap; align-items:center; gap:4px; margin:0; color:var(--text-muted); font-size:11px; line-height:16px; }
 .mover-market-link { display:block; min-height:auto; margin-top:4px; overflow-wrap:anywhere; color:var(--foreground); font-size:14px; font-weight:550; line-height:20px; }
 .mover-market-link:hover { color:var(--accent); }

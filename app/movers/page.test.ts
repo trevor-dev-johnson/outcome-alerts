@@ -67,6 +67,16 @@ describe("Movers public navigation", () => {
     expect(html).not.toContain("collecting 5m history");
   });
 
+  it("shows the interruption explanation only for the annotated one-hour movement", async () => {
+    mocks.getViewer.mockResolvedValue(null);
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot, window: "1h", movers: [{ ...mover, window: "1h", interruptedMonitoring: true }],
+    });
+    const html = renderToStaticMarkup(await MoversPage({ searchParams: Promise.resolve({ window: "1h" }) }));
+    expect(html.match(/aria-label="About this comparison across a monitoring interruption"/g)).toHaveLength(2);
+    expect(html).toContain("Both prices were verified. Monitoring was briefly interrupted between them.");
+  });
+
   it("explains short-window recovery without displaying a countdown or data failure", async () => {
     mocks.getViewer.mockResolvedValue(null);
     mocks.getMoversSnapshot.mockResolvedValue({
