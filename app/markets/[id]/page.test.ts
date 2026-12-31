@@ -64,7 +64,11 @@ const movement = {
   currentObservedAt: fetchedAt,
   historicalObservedAt: "2026-12-02T18:00:00.000Z",
 };
-const history = Array.from({ length: 25 }, (_, index) => [Date.parse("2026-12-02T18:00:00.000Z") + index * 3_600_000, 0.516 + index * 0.0035] as const);
+const startAt = Date.parse("2026-12-02T18:00:00.000Z");
+const history = {
+  startAt, endAt: Date.parse(fetchedAt), partial: true,
+  segments: [[[startAt + 3_600_000, 0.516], [startAt + 3_900_000, 0.55]]],
+};
 
 function presentationSnapshot(overrides: Record<string, unknown> = {}) {
   return {
@@ -73,7 +77,7 @@ function presentationSnapshot(overrides: Record<string, unknown> = {}) {
     fetchedAt,
     volume24hUsd: 248_000,
     movement24hByMarket: { [market.id]: movement },
-    sparkline24hByMarket: { [market.id]: history },
+    sparkline24hByMarket: {},
     ...overrides,
   };
 }
@@ -122,7 +126,7 @@ describe("public market alert handoff", () => {
     expect(html).toContain('<div class="detail-volume"><span>24h volume</span><strong>$248K</strong></div>');
     expect(html).not.toContain("$248K 24h volume");
     expect(html).toContain("YES probability history");
-    expect(html).toContain("Actual YES probability observations over the previous 24 hours");
+    expect(html).toContain("Available YES probability observations within the previous 24 hours");
     expect(mocks.alertForm).not.toHaveBeenCalled();
   });
 
@@ -175,6 +179,20 @@ describe("public market alert handoff", () => {
     expect(html).not.toContain("app.hyperliquid.xyz/trade");
   });
 
+  it("renders partial qualified history when the market has no current price or 24h movement", async () => {
+    mocks.getAuthContext.mockResolvedValue({ viewer: null, profile: null });
+    mocks.getMarketsPresentationSnapshot.mockResolvedValue(presentationSnapshot({
+      markets: [{ ...market, yesPrice: null, noPrice: null, priceContinuityStartedAt: null }],
+      movement24hByMarket: {},
+    }));
+    const html = renderToStaticMarkup(await MarketDetailPage({ params: Promise.resolve({ id: market.id }) }));
+    expect(mocks.getMarketHistorySeries).toHaveBeenCalledExactlyOnceWith(market.id, market.identityKey, fetchedAt);
+    expect(html).toContain("Partial history");
+    expect(html).toContain("market-history-svg");
+    expect(html).toContain("Live prices are unavailable");
+    expect(html).not.toContain("detail-movement");
+  });
+
   it("shows an honest unavailable state instead of unsupported history controls", async () => {
     mocks.getAuthContext.mockResolvedValue({ viewer: null, profile: null });
     mocks.getMarketsPresentationSnapshot.mockResolvedValue(presentationSnapshot({
@@ -187,6 +205,7 @@ describe("public market alert handoff", () => {
     const html = renderToStaticMarkup(page);
 
     expect(html).toContain("24h history unavailable");
+    expect(mocks.getMarketHistorySeries).not.toHaveBeenCalled();
     expect(html).not.toContain("5m");
     expect(html).not.toContain("7d");
     expect(html).toContain("Last-known prices");

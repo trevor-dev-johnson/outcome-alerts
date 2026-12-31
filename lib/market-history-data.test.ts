@@ -9,9 +9,11 @@ const END = "2026-12-06T15:00:00.000Z";
 const START = "2026-12-05T15:00:00.000Z";
 const IDENTITY = `hip4:53053:${"a".repeat(64)}`;
 const CONTINUITY = "2026-12-05T14:00:00.000Z";
-const SECOND = "2026-12-05T15:05:00.000Z";
+const SECOND = "2026-12-05T15:05:04.000Z";
+const THIRD = "2026-12-05T15:15:02.000Z";
+const FOURTH = "2026-12-05T15:20:03.000Z";
 
-function row(observedAt: string, probability: number, overrides: Record<string, unknown> = {}) {
+function row(observedAt: string, probability: unknown, overrides: Record<string, unknown> = {}) {
   const bucketAt = new Date(Math.floor(Date.parse(observedAt) / 300_000) * 300_000).toISOString();
   return {
     market_id: "53053", market_identity_key: IDENTITY, bucket_at: bucketAt,
@@ -21,41 +23,60 @@ function row(observedAt: string, probability: number, overrides: Record<string, 
 }
 
 describe("market history availability", () => {
-  beforeEach(() => {
-    mocks.rpc.mockReset();
-  });
+  beforeEach(() => mocks.rpc.mockReset());
 
-  it("returns a bounded, ordered qualified series", async () => {
+  it("uses the named one-market RPC and splits missing buckets and continuity changes", async () => {
     mocks.rpc.mockResolvedValue({ data: [
       row(START, 0.2),
-      row(SECOND, 0.3),
+      row(SECOND, "0.30"),
+      row(THIRD, 0.3),
+      row(FOURTH, 0, { continuity_started_at: FOURTH }),
     ], error: null });
-    await expect(getMarketHistorySeries("53053", IDENTITY, END, CONTINUITY)).resolves.toEqual([
-      [Date.parse(START), 0.2],
-      [Date.parse(SECOND), 0.3],
-    ]);
-    expect(mocks.rpc).toHaveBeenCalledWith("read_history_integrity_probability_series", {
-      p_market_ids: [IDENTITY], p_start_at: START, p_end_at: END,
-      p_continuity_started_at: CONTINUITY,
+    await expect(getMarketHistorySeries("53053", IDENTITY, END)).resolves.toEqual({
+      startAt: Date.parse(START),
+      endAt: Date.parse(END),
+      partial: true,
+      segments: [
+        [[Date.parse(START), 0.2], [Date.parse(SECOND), 0.3]],
+        [[Date.parse(THIRD), 0.3]],
+        [[Date.parse(FOURTH), 0]],
+      ],
     });
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("read_market_detail_probability_history", {
+      p_market_identity_key: IDENTITY, p_start_at: START, p_end_at: END,
+    });
+  });
+
+  it("labels a complete continuous window accurately", async () => {
+    mocks.rpc.mockResolvedValue({ data: Array.from({ length: 289 }, (_, i) =>
+      row(new Date(Date.parse(START) + i * 300_000).toISOString(), 0.4)), error: null });
+    const history = await getMarketHistorySeries("53053", IDENTITY, END);
+    expect(history?.partial).toBe(false);
+    expect(history?.segments).toHaveLength(1);
   });
 
   it.each([
     [[row(START, 0.2, { market_id: "other" }), row(SECOND, 0.3)]],
+    [[row(START, 0.2, { market_identity_key: IDENTITY.replace(/a/g, "b") }), row(SECOND, 0.3)]],
     [[row(SECOND, 0.3), row(START, 0.2)]],
+    [[row(START, 0.2), row("2026-12-05T15:00:01.000Z", 0.3)]],
     [[row(START, 0.2)]],
+    [[row(START, 0.2), row(SECOND, null)]],
     [[row(START, 0.2), row(SECOND, 1.5)]],
-    [[row(START, 0.2), row("2026-12-05T15:10:00.000Z", 0.3, { continuity_started_at: "2026-12-05T15:06:00.000Z" })]],
-    [[row(START, 0.2), row("2026-12-05T15:10:00.000Z", 0.3)]],
+    [[row(START, 0.2), row(SECOND, 0.3, { continuity_started_at: THIRD })]],
     [[row(START, 0.2), row(SECOND, 0.3, { ingested_at: "2026-12-06T15:00:01.000Z" })]],
-    [[row(START, 0.2), row(SECOND, 0.3, { ingested_at: "2026-12-05T15:05:16.000Z" })]],
-  ])("rejects partial, mixed, unordered, and malformed series", async (data) => {
+    [[row(START, 0.2), row(SECOND, 0.3, { ingested_at: "2026-12-05T15:05:20.000Z" })]],
+  ])("rejects insufficient, mixed, unordered, duplicate and malformed observations", async (data) => {
     mocks.rpc.mockResolvedValue({ data, error: null });
-    await expect(getMarketHistorySeries("53053", IDENTITY, END, CONTINUITY)).resolves.toBeUndefined();
+    await expect(getMarketHistorySeries("53053", IDENTITY, END)).resolves.toBeUndefined();
   });
 
-  it("isolates history timeouts and upstream failures", async () => {
-    mocks.rpc.mockRejectedValue(new Error("timeout"));
-    await expect(getMarketHistorySeries("53053", IDENTITY, END, CONTINUITY)).resolves.toBeUndefined();
+  it("rejects mismatched identities before querying and isolates RPC errors", async () => {
+    await expect(getMarketHistorySeries("53054", IDENTITY, END)).resolves.toBeUndefined();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    mocks.rpc.mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValueOnce({ data: null, error: { code: "PGRST202" } });
+    await expect(getMarketHistorySeries("53053", IDENTITY, END)).resolves.toBeUndefined();
+    await expect(getMarketHistorySeries("53053", IDENTITY, END)).resolves.toBeUndefined();
   });
 });

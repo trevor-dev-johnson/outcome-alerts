@@ -77,10 +77,8 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
   const alertConfigurationPath = `/markets/${market.id}#alert-configuration`;
   const loginHref = `/login?next=${encodeURIComponent(alertConfigurationPath)}`;
   const movement = snapshot.source === "live" ? snapshot.movement24hByMarket[market.id] : undefined;
-  const series = movement
-    && market.identityKey && market.priceContinuityStartedAt
-      ? await getMarketHistorySeries(market.id, market.identityKey, snapshot.fetchedAt, market.priceContinuityStartedAt)
-      ?? snapshot.sparkline24hByMarket[market.id]
+  const history = snapshot.source === "live" && market.identityKey
+    ? await getMarketHistorySeries(market.id, market.identityKey, snapshot.fetchedAt)
     : undefined;
   const MovementIcon = movement?.direction === "up"
     ? ArrowUpRight
@@ -111,9 +109,12 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
             <div><p>{probabilityLabel}</p><div className="detail-probability-value"><strong>{formatProbability(market.yesPrice)}</strong>{movement && <span className={`detail-movement detail-movement-${movement.direction}`} aria-label={describeMarketMovement24h(movement)}><MovementIcon size={16} aria-hidden="true" />{formatMarketMovement24h(movement).replace(/^24h /, "")}</span>}</div></div>
             <div className="detail-volume"><span>24h volume</span><strong>{formatVolume24hUsd(market.volume24hUsd)}</strong></div>
           </div>
-          {series && movement ? <div className="detail-history">
-            <div className="detail-history-head"><div><h2>YES probability history</h2></div><span>24h</span></div>
-            <MarketHistoryChart series={series} movement={movement} />
+          {history ? <div className="detail-history">
+            <div className="detail-history-head">
+              <div><h2>YES probability history</h2>{history.partial && <p>Partial history</p>}</div>
+              <span>24h</span>
+            </div>
+            <MarketHistoryChart history={history} movement={movement} />
           </div> : <div className="history-unavailable" role="status"><h2>24h history unavailable</h2></div>}
         </section>
         <div className="lab-outcome-prices" aria-label={`Current probabilities for ${market.name}`}><div><span>YES</span><strong>{formatProbability(market.yesPrice)}</strong></div><div><span>NO</span><strong>{formatProbability(market.noPrice)}</strong></div></div>
