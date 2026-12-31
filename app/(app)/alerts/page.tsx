@@ -36,6 +36,8 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
       venue: market.protocolNative ? "Hyperliquid" : market.venue ? formatVenueLabel(market.venue) : null,
       currentProbability: alert.outcome === "YES" ? market.yesPrice : market.noPrice,
       source: marketSnapshot.source,
+      ...(market.identityKey === alert.market_identity_key ? { identity: market.identityKey } : {}),
+      ...(market.priceQuality === "qualified" && market.priceObservedAt ? { observedAt: market.priceObservedAt } : {}),
     }]];
   }));
 

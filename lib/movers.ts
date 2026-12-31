@@ -49,6 +49,7 @@ export type Mover = {
   currentObservedAt: string;
   historicalObservedAt: string;
   interruptedMonitoring?: true;
+  marketIdentityKey?: string;
 };
 
 export function parseMoverWindow(value: string | string[] | undefined): MoverWindow {
@@ -150,6 +151,7 @@ export function analyzeMovers({
     const deltaPoints = Math.round((currentProbability - historicalProbability) * 100_000_000) / 1_000_000;
     movers.push({
       marketId: market.id,
+      marketIdentityKey: market.identityKey,
       marketName: market.name,
       ...(market.searchTerms?.length ? { searchTerms: [...market.searchTerms] } : {}),
       ...(market.description ? { description: market.description } : {}),

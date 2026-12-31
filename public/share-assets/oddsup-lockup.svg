@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1480 360" role="img" aria-labelledby="title desc">
+  <title id="title">oddsUp</title>
+  <desc id="desc">The oddsUp circular arrow and wordmark.</desc>
+  <defs>
+    <clipPath id="seafoam-segment">
+      <path d="M360 924 515 775 704 527H854L1024 1024H0Z" />
+    </clipPath>
+  </defs>
+  <g transform="translate(24 24) scale(.3046875)">
+    <path d="M627 254A323 323 0 1 0 779 527" fill="none" stroke="#EDF6F6" stroke-width="150" stroke-linecap="butt" />
+    <path d="M627 254A323 323 0 1 0 779 527" fill="none" stroke="#75E8D0" stroke-width="150" stroke-linecap="butt" clip-path="url(#seafoam-segment)" />
+    <path d="M785 89 969 350H860v177H708V350H594Z" fill="#75E8D0" />
+  </g>
+  <text x="382" y="245" fill="#EDF6F6" font-family="Arial, Helvetica, sans-serif" font-size="190" font-weight="700" letter-spacing="-11">odds<tspan fill="#75E8D0">Up</tspan></text>
+</svg>

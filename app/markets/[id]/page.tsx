@@ -4,6 +4,8 @@ import Link from "next/link";
 import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BellRing, Info } from "lucide-react";
 import { notFound } from "next/navigation";
 import { AlertForm } from "@/components/alert-form";
+import { ShareAction } from "@/components/share-action";
+import { marketShare } from "@/lib/share-card";
 import { MarketHistoryChart } from "@/components/market-history-chart";
 import { ProductShell } from "@/components/product-shell";
 import { formatProbability } from "@/lib/format";
@@ -101,7 +103,7 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
       <Link href="/markets" className="detail-back"><ArrowLeft size={15} /> Back to markets</Link>
       <header className="lab-detail-title">
         <p>{market.category ?? "Outcome market"}{marketType && ` · ${marketType}`}</p>
-        <h1>{market.name}</h1>
+        <div className="share-detail-heading"><h1>{market.name}</h1><ShareAction card={marketShare(market, snapshot.source, movement)} history={history} /></div>
       </header>
       <div className="lab-detail-grid"><div className="lab-detail-main">
         <section className="lab-detail-overview">

@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { ShareAction } from "@/components/share-action";
+import { alertShare } from "@/lib/share-card";
 import { useFormStatus } from "react-dom";
 import {
   ArrowDownRight,
@@ -21,6 +23,8 @@ export type AlertMarketContext = {
   venue: string | null;
   currentProbability: number | null;
   source: MarketSource;
+  identity?: string;
+  observedAt?: string;
   legacyMarket?: "listed" | "unlisted";
 };
 
@@ -70,6 +74,7 @@ function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketCont
   const targetPosition = getAlertTargetPosition(alert, effectiveContext);
   const StatusIcon = legacy ? BellOff : alert.status === "active" ? Bell : alert.status === "triggered" ? CheckCircle2 : BellOff;
   const DirectionIcon = alert.operator === "above" ? ArrowUpRight : ArrowDownRight;
+  const share = alertShare(alert, effectiveContext?.identity, effectiveContext?.source === "live" ? effectiveContext.currentProbability : null, effectiveContext?.observedAt);
   const metadata = [effectiveContext?.category, effectiveContext?.venue].filter(Boolean).join(" · ");
 
   return <article className={`alert-card alert-card-${alert.status}`}>
@@ -108,6 +113,7 @@ function AlertCard({ alert, context }: { alert: Alert; context?: AlertMarketCont
     <footer className="alert-card-footer">
       <span><Clock size={13} aria-hidden="true" />Created {formatRelativeTime(alert.created_at)}</span>
       <div className="alert-card-actions" aria-label={`Manage alert for ${alert.market_name}`}>
+        {share && <ShareAction card={share} />}
         {!legacy && alert.status === "active" && <form action={disableAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton ariaLabel={`Disable alert for ${alert.market_name}`}><BellOff size={14} aria-hidden="true" />Disable</AlertActionButton></form>}
         {!legacy && alert.status === "disabled" && <form action={enableAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton><Bell size={14} aria-hidden="true" />Enable alert</AlertActionButton></form>}
         {!legacy && alert.status === "triggered" && <form action={rearmAlert}><input type="hidden" name="id" value={alert.id}/><AlertActionButton><RotateCcw size={14} aria-hidden="true" />Re-arm</AlertActionButton></form>}

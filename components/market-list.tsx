@@ -5,6 +5,8 @@ import Link from "next/link";
 import { Bell, Info, LayoutGrid, Rows3, Table2 } from "lucide-react";
 import { DEFAULT_MARKET_SORT, MarketFilterControls, type MarketSort } from "@/components/market-filter-controls";
 import { MarketSearchField } from "@/components/market-search-field";
+import { ShareAction } from "@/components/share-action";
+import { marketShare } from "@/lib/share-card";
 import { MarketSparkline } from "@/components/market-sparkline";
 import { useMarketDataStatus } from "@/components/market-data-status";
 import { formatProbability } from "@/lib/format";
@@ -146,9 +148,11 @@ function MarketMovementIndicator({ movement, terminal = false }: { movement?: Ma
 
 export function MarketTerminalTable({
   markets,
+  source = "preview",
   movement24hByMarket = {},
 }: {
   markets: Market[];
+  source?: MarketSource;
   movement24hByMarket?: MarketMovement24hByMarket;
 }) {
   return <div className="market-terminal-scroll">
@@ -185,10 +189,10 @@ export function MarketTerminalTable({
               ? ""
               : "market-terminal-volume-unavailable"
           }`}>{formatVolume24hUsd(market.volume24hUsd ?? null)}</td>
-          <td className="market-terminal-alert-cell">
+          <td className="market-terminal-alert-cell"><div className="share-inline"><ShareAction card={marketShare(market, source, movement24hByMarket[market.id])} />
             <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button market-terminal-alert" aria-label={`Set alert for ${market.name}`} title="Set alert">
               <Bell size={15} aria-hidden="true" />
-            </Link>
+            </Link></div>
           </td>
         </tr>)}
       </tbody>
@@ -198,10 +202,12 @@ export function MarketTerminalTable({
 
 export function MarketHybridList({
   markets,
+  source = "preview",
   movement24hByMarket = {},
   sparkline24hByMarket = {},
 }: {
   markets: Market[];
+  source?: MarketSource;
   movement24hByMarket?: MarketMovement24hByMarket;
   sparkline24hByMarket?: MarketSparkline24hByMarket;
 }) {
@@ -238,9 +244,9 @@ export function MarketHybridList({
         <div className="market-probability-bar" aria-hidden="true"><span style={{ width: `${marketProbabilityWidth(market)}%` }} /></div>
       </div> : <div className="market-hybrid-probability market-hybrid-price-unavailable"><MarketPriceStatus market={market} /></div>}
 
-      <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button market-hybrid-alert" aria-label={`Set alert for ${market.name}`} title="Set alert">
+      <div className="share-inline"><ShareAction card={marketShare(market, source, movement24hByMarket[market.id])} /><Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button market-hybrid-alert" aria-label={`Set alert for ${market.name}`} title="Set alert">
         <Bell size={15} aria-hidden="true" />
-      </Link>
+      </Link></div>
     </article>)}
   </>;
 }
@@ -398,10 +404,12 @@ export function MarketList({
     <div className={`market-list market-list-${view}`}>
       {view === "table" && visible.length > 0 && <MarketTerminalTable
         markets={visible}
+        source={source}
         movement24hByMarket={source === "live" ? movement24hByMarket : {}}
       />}
       {view === "hybrid" && visible.length > 0 && <MarketHybridList
         markets={visible}
+        source={source}
         movement24hByMarket={source === "live" ? movement24hByMarket : {}}
         sparkline24hByMarket={source === "live" ? sparkline24hByMarket : {}}
       />}
@@ -424,7 +432,7 @@ export function MarketList({
         <div className="market-grid-footer-space">
           <div className="market-grid-footer">
             <span className="market-grid-volume">{formatMarketVolume24hUsd(market.volume24hUsd)}</span>
-            <Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /><span>Set alert</span></Link>
+            <div className="share-inline"><ShareAction card={marketShare(market, source, movement24hByMarket[market.id])} /><Link href={`/markets/${market.id}#alert-configuration`} className="market-alert-button" aria-label={`Set alert for ${market.name}`} title="Set alert"><Bell size={15} aria-hidden="true" /><span>Set alert</span></Link></div>
           </div>
         </div>
       </article>)}

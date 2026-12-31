@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Bell, Info, TrendingDown, TrendingUp } from "lucide-react";
 import { MarketSearchField } from "@/components/market-search-field";
+import { ShareAction } from "@/components/share-action";
 import { MarketSparkline } from "@/components/market-sparkline";
 import { MoversFilterDialog, type MoverMinimum } from "@/components/movers-filter-dialog";
 import { formatProbability } from "@/lib/format";
@@ -332,9 +333,9 @@ export function MoversResults({
             <MoverTrend mover={mover} series={sparkline24hByMarket[mover.marketId]} available={trendAvailable} />
           </div>
           <div className="mover-change"><Movement mover={mover} timeframe={selectedWindow} showWindow /></div>
-          <div className="mover-alert-cell">
+          <div className="mover-alert-cell"><div className="share-inline"><ShareAction card={{ kind: "mover", marketId: mover.marketId, question: mover.marketName, category: mover.category, identity: mover.marketIdentityKey, observedAt: mover.currentObservedAt, from: mover.historicalObservedAt, window: mover.window, probability: mover.currentProbability, previous: mover.historicalProbability }} />
             {snapshot.state === "live" ? <Link className="market-alert-button mover-alert-action" href={alertConfigurationHref(mover.marketId, authenticated)} aria-label={`Set alert for ${mover.marketName}`} title="Set alert"><Bell size={16} aria-hidden="true" /></Link> : <span className="mover-alert-unavailable" aria-label="Alert creation unavailable for non-live data">—</span>}
-          </div>
+          </div></div>
         </article>)}
       </section>}
       <p className="movers-method-note">pp = percentage points.</p>
