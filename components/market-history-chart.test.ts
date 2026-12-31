@@ -10,6 +10,7 @@ const history: MarketHistory = {
   startAt,
   endAt: startAt + 24 * hour,
   partial: true,
+  continuityInterrupted: true,
   segments: [
     [[startAt, 0.52], [startAt + 5 * 60_000, 0.52]],
     [[startAt + 6 * hour, 0.62], [startAt + 12 * hour, 0.60]],
@@ -37,6 +38,15 @@ describe("MarketHistoryChart", () => {
     }));
     expect(html).toContain("Available YES probability observations within the previous 24 hours");
     expect(html).not.toContain("market-history-svg-up");
+    expect(html).toContain("<circle");
+  });
+
+  it("renders full coverage as disconnected traces when continuity was interrupted", () => {
+    const html = renderToStaticMarkup(createElement(MarketHistoryChart, {
+      history: { ...history, partial: false },
+    }));
+    expect(html).toContain('aria-label="YES probability observations over the previous 24 hours"');
+    expect(html.match(/<path/g)).toHaveLength(2);
     expect(html).toContain("<circle");
   });
 

@@ -13,6 +13,7 @@ export type MarketHistory = {
   endAt: number;
   segments: MarketHistoryPoint[][];
   partial: boolean;
+  continuityInterrupted: boolean;
 };
 
 type HistoryRow = {
@@ -36,6 +37,8 @@ export function validateMarketHistory(
   const segments: MarketHistoryPoint[][] = [];
   let previousBucket = Number.NEGATIVE_INFINITY;
   let previousContinuity: number | undefined;
+  let missingBuckets = false;
+  let continuityInterrupted = false;
   let firstObservedAt = endAt;
   let lastObservedAt = startAt;
   for (const row of rows) {
@@ -57,9 +60,11 @@ export function validateMarketHistory(
       continuity > observedAt || !Number.isFinite(probability) || probability < 0 || probability > 1
     ) return undefined;
 
-    if (bucketAt - previousBucket !== OBSERVATION_BUCKET_MS || continuity !== previousContinuity) {
-      segments.push([]);
-    }
+    const gap = previousContinuity !== undefined && bucketAt - previousBucket !== OBSERVATION_BUCKET_MS;
+    const interrupted = previousContinuity !== undefined && continuity !== previousContinuity;
+    missingBuckets ||= gap;
+    continuityInterrupted ||= interrupted;
+    if (previousContinuity === undefined || gap || interrupted) segments.push([]);
     segments[segments.length - 1].push([observedAt, probability]);
     firstObservedAt = Math.min(firstObservedAt, observedAt);
     lastObservedAt = observedAt;
@@ -70,7 +75,8 @@ export function validateMarketHistory(
     startAt,
     endAt,
     segments,
-    partial: segments.length > 1
+    continuityInterrupted,
+    partial: missingBuckets
       || firstObservedAt - startAt >= OBSERVATION_BUCKET_MS
       || endAt - lastObservedAt >= OBSERVATION_BUCKET_MS,
   };

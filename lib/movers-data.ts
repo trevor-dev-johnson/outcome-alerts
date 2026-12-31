@@ -6,6 +6,7 @@ import {
   MAX_MOVER_MARKET_IDS,
   MAX_MOVER_TOTAL_MARKET_IDS,
   MOVER_WINDOW_RULES,
+  analyzeMovers,
   calculateMovers,
   type MarketProbabilityObservation,
   type Mover,
@@ -20,7 +21,7 @@ export const MOVERS_HISTORY_MAX_CONCURRENCY = 2;
 export const MOVERS_LAST_KNOWN_MAX_AGE_MS = LAST_KNOWN_MOVEMENT_MAX_AGE_MS;
 
 export type MoversSnapshot = {
-  state: "live" | "updating" | "last-known" | "collecting" | "stale" | "upstream-error" | "unavailable" | "empty";
+  state: "live" | "updating" | "last-known" | "collecting" | "rebuilding" | "stale" | "upstream-error" | "unavailable" | "empty";
   movers: Mover[];
   window: MoverWindow;
   fetchedAt: string | null;
@@ -296,6 +297,7 @@ async function loadDurableMoversFallback(
     now,
     maxCurrentAgeMs: MOVERS_LAST_KNOWN_MAX_AGE_MS,
   });
+  if (window !== "24h" && movers.length === 0) return null;
   return {
     state: movers.length > 0 ? "last-known" : "collecting",
     movers,
@@ -365,15 +367,16 @@ async function calculateMoversSnapshot(
     });
   }
 
-  const movers = calculateMovers({
+  const { movers, continuityBlocked } = analyzeMovers({
     markets: eligibleMarkets,
     observations,
     currentObservedAt: marketSnapshot.fetchedAt,
     window,
     now,
   });
+  const waitingState = continuityBlocked > 0 ? "rebuilding" : "collecting";
   return {
-    state: movers.length > 0 ? "live" : "collecting",
+    state: movers.length > 0 ? "live" : waitingState,
     movers,
     window,
     fetchedAt: marketSnapshot.fetchedAt,

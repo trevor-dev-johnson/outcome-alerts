@@ -35,8 +35,8 @@ describe("landing presentation accuracy", () => {
 });
 
 describe("landing Movers states", () => {
-  it("maps all eight snapshot states and only presents trustworthy results", () => {
-    const states = ["live", "updating", "last-known", "collecting", "stale", "upstream-error", "unavailable", "empty"] as const;
+  it("maps all snapshot states and only presents trustworthy results", () => {
+    const states = ["live", "updating", "last-known", "collecting", "rebuilding", "stale", "upstream-error", "unavailable", "empty"] as const;
     expect(Object.keys(MOVER_STATE_LABELS).sort()).toEqual([...states].sort());
     for (const state of states) {
       const value = { state, movers: state === "live" ? [{}] : [], window: "24h", fetchedAt: null, eligibleMarketCount: 0, insufficientHistoryCount: 0 } as MoversSnapshot;

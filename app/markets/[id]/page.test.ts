@@ -66,7 +66,7 @@ const movement = {
 };
 const startAt = Date.parse("2026-12-02T18:00:00.000Z");
 const history = {
-  startAt, endAt: Date.parse(fetchedAt), partial: true,
+  startAt, endAt: Date.parse(fetchedAt), partial: true, continuityInterrupted: false,
   segments: [[[startAt + 3_600_000, 0.516], [startAt + 3_900_000, 0.55]]],
 };
 
@@ -191,6 +191,19 @@ describe("public market alert handoff", () => {
     expect(html).toContain("market-history-svg");
     expect(html).toContain("Live prices are unavailable");
     expect(html).not.toContain("detail-movement");
+  });
+
+  it("explains interruptions accessibly without labeling complete coverage partial", async () => {
+    mocks.getAuthContext.mockResolvedValue({ viewer: null, profile: null });
+    mocks.getMarketHistorySeries.mockResolvedValue({
+      ...history,
+      partial: false,
+      continuityInterrupted: true,
+    });
+    const html = renderToStaticMarkup(await MarketDetailPage({ params: Promise.resolve({ id: market.id }) }));
+    expect(html).toContain('<summary aria-label="About interruptions in price history"');
+    expect(html).toContain("Chart lines stay separate across each interruption.");
+    expect(html).not.toContain(">Partial history<");
   });
 
   it("shows an honest unavailable state instead of unsupported history controls", async () => {

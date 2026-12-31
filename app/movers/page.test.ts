@@ -67,6 +67,18 @@ describe("Movers public navigation", () => {
     expect(html).not.toContain("collecting 5m history");
   });
 
+  it("explains short-window recovery without displaying a countdown or data failure", async () => {
+    mocks.getViewer.mockResolvedValue(null);
+    mocks.getMoversSnapshot.mockResolvedValue({
+      ...snapshot, state: "rebuilding", movers: [], window: "1h",
+    });
+    const html = renderToStaticMarkup(await MoversPage({ searchParams: Promise.resolve({ window: "1h" }) }));
+    expect(html).toContain("<h2>Rebuilding price history</h2>");
+    expect(html).toContain("Monitoring was interrupted.");
+    expect(html).not.toContain("<h2>Collecting history</h2>");
+    expect(html).not.toContain("<h2>Movers unavailable</h2>");
+  });
+
   it("passes only an authentication boolean to the navigation", async () => {
     mocks.getViewer.mockResolvedValue({ id: "user-1", email: "owner@example.com", preview: false });
 

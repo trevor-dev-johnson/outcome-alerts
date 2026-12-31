@@ -64,7 +64,7 @@ function finiteProbability(value: number | string | null | undefined) {
   return Number.isFinite(numeric) && numeric >= 0 && numeric <= 1 ? numeric : null;
 }
 
-export function calculateMovers({
+export function analyzeMovers({
   markets,
   observations,
   currentObservedAt,
@@ -78,14 +78,14 @@ export function calculateMovers({
   window: MoverWindow;
   now?: number;
   maxCurrentAgeMs?: number;
-}): Mover[] {
+}): { movers: Mover[]; continuityBlocked: number } {
   const currentAt = Date.parse(currentObservedAt);
   const currentAgeMs = now - currentAt;
   if (
     !Number.isFinite(currentAt) ||
     currentAgeMs < 0 ||
     currentAgeMs > maxCurrentAgeMs
-  ) return [];
+  ) return { movers: [], continuityBlocked: 0 };
 
   const { durationMs, toleranceMs } = MOVER_WINDOW_RULES[window];
   const targetAt = currentAt - durationMs;
@@ -101,6 +101,7 @@ export function calculateMovers({
   }
 
   const movers: Mover[] = [];
+  let continuityBlocked = 0;
   for (const market of markets) {
     const currentProbability = finiteProbability(market.yesPrice);
     if (currentProbability == null || market.priceQuality === "unverified") continue;
@@ -117,18 +118,6 @@ export function calculateMovers({
     const historicalContinuityStartedAt = Date.parse(historical.continuity_started_at);
     const historicalBucketAt = Date.parse(historical.bucket_at);
     const closestDistance = Math.abs(historicalAt - targetAt);
-    // A daily delta compares two qualified endpoint prices, not the path
-    // between them. A reconnect starts a new segment without changing the
-    // contract. Keep shorter windows under the continuity requirement.
-    const sameSegment = historicalContinuityStartedAt === continuityStartedAt;
-    if (!sameSegment) {
-      const liveAt = Date.parse(market.priceObservedAt ?? "");
-      if (
-        window !== "24h" || market.priceQuality !== "qualified" ||
-        !Number.isFinite(liveAt) || liveAt < currentAt || liveAt > now ||
-        now - liveAt > maxCurrentAgeMs || historicalAt >= continuityStartedAt
-      ) continue;
-    }
     if (
       historical.market_id !== market.id || historical.market_identity_key !== market.identityKey ||
       !new RegExp(`^hip4:${market.id}:[0-9a-f]{64}$`).test(market.identityKey) ||
@@ -141,6 +130,18 @@ export function calculateMovers({
     ) continue;
     const historicalProbability = finiteProbability(historical.yes_probability);
     if (historicalProbability == null) continue;
+    if (historicalContinuityStartedAt !== continuityStartedAt) {
+      if (historicalAt >= continuityStartedAt) continue;
+      // The history and current endpoint passed validation. Only short windows
+      // require the old observation to belong to the current continuity run.
+      if (window !== "24h") {
+        if (market.priceQuality === "qualified") continuityBlocked += 1;
+        continue;
+      }
+      const liveAt = Date.parse(market.priceObservedAt ?? "");
+      if (market.priceQuality !== "qualified" || !Number.isFinite(liveAt) ||
+        liveAt < currentAt || liveAt > now || now - liveAt > maxCurrentAgeMs) continue;
+    }
     const deltaPoints = Math.round((currentProbability - historicalProbability) * 100_000_000) / 1_000_000;
     movers.push({
       marketId: market.id,
@@ -164,8 +165,13 @@ export function calculateMovers({
     });
   }
 
-  return movers.sort((a, b) =>
+  movers.sort((a, b) =>
     Math.abs(b.deltaPoints) - Math.abs(a.deltaPoints) ||
     a.marketName.localeCompare(b.marketName),
   );
+  return { movers, continuityBlocked };
+}
+
+export function calculateMovers(input: Parameters<typeof analyzeMovers>[0]): Mover[] {
+  return analyzeMovers(input).movers;
 }

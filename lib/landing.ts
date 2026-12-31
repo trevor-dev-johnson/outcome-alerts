@@ -54,6 +54,7 @@ export const MOVER_STATE_LABELS: Record<MoversSnapshot["state"], string> = {
   updating: "Updating",
   "last-known": "Last known",
   collecting: "Collecting 24h history",
+  rebuilding: "Rebuilding price history",
   stale: "Prices out of date",
   "upstream-error": "Market feed unavailable",
   unavailable: "History unavailable",

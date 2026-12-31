@@ -36,6 +36,7 @@ describe("market history availability", () => {
       startAt: Date.parse(START),
       endAt: Date.parse(END),
       partial: true,
+      continuityInterrupted: true,
       segments: [
         [[Date.parse(START), 0.2], [Date.parse(SECOND), 0.3]],
         [[Date.parse(THIRD), 0.3]],
@@ -45,6 +46,26 @@ describe("market history availability", () => {
     expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith("read_market_detail_probability_history", {
       p_market_identity_key: IDENTITY, p_start_at: START, p_end_at: END,
     });
+  });
+
+  it("keeps complete time coverage when adjacent observations cross a continuity reset", async () => {
+    const reset = "2026-12-06T03:00:00.000Z";
+    mocks.rpc.mockResolvedValue({ data: Array.from({ length: 289 }, (_, i) => {
+      const at = new Date(Date.parse(START) + i * 300_000).toISOString();
+      return row(at, 0.4, { continuity_started_at: i >= 144 ? reset : CONTINUITY });
+    }), error: null });
+    const history = await getMarketHistorySeries("53053", IDENTITY, END);
+    expect(history).toMatchObject({ partial: false, continuityInterrupted: true });
+    expect(history?.segments.map((segment) => segment.length)).toEqual([144, 145]);
+  });
+
+  it("labels a genuinely missing interior bucket as partial", async () => {
+    mocks.rpc.mockResolvedValue({ data: Array.from({ length: 289 }, (_, i) =>
+      row(new Date(Date.parse(START) + i * 300_000).toISOString(), 0.4))
+      .filter((_, i) => i !== 144), error: null });
+    const history = await getMarketHistorySeries("53053", IDENTITY, END);
+    expect(history).toMatchObject({ partial: true, continuityInterrupted: false });
+    expect(history?.segments).toHaveLength(2);
   });
 
   it("labels a complete continuous window accurately", async () => {

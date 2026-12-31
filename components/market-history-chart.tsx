@@ -40,7 +40,7 @@ export function buildMarketHistoryChartGeometry(history: MarketHistory) {
 export function MarketHistoryChart({ history, movement }: { history: MarketHistory; movement?: MarketMovement24h }) {
   const geometry = buildMarketHistoryChartGeometry(history);
   if (!geometry) return null;
-  const tone = history.partial ? undefined : movement?.direction;
+  const tone = history.partial || history.continuityInterrupted ? undefined : movement?.direction;
 
   return <svg
     className={tone ? `market-history-svg market-history-svg-${tone}` : "market-history-svg"}

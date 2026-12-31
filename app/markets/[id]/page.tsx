@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { cache } from "react";
 import Link from "next/link";
-import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BellRing } from "lucide-react";
+import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BellRing, Info } from "lucide-react";
 import { notFound } from "next/navigation";
 import { AlertForm } from "@/components/alert-form";
 import { MarketHistoryChart } from "@/components/market-history-chart";
@@ -111,7 +111,18 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
           </div>
           {history ? <div className="detail-history">
             <div className="detail-history-head">
-              <div><h2>YES probability history</h2>{history.partial && <p>Partial history</p>}</div>
+              <div>
+                <div className="detail-history-heading">
+                  <h2>YES probability history</h2>
+                  {history.continuityInterrupted && <details className="detail-history-help">
+                    <summary aria-label="About interruptions in price history">
+                      <Info size={15} aria-hidden="true" />
+                    </summary>
+                    <p>Monitoring was interrupted. Chart lines stay separate across each interruption.</p>
+                  </details>}
+                </div>
+                {history.partial && <p>Partial history</p>}
+              </div>
               <span>24h</span>
             </div>
             <MarketHistoryChart history={history} movement={movement} />

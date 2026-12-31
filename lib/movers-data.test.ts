@@ -162,6 +162,33 @@ describe("public Movers data access", () => {
     expect(hour.sparkline24hByMarket).toEqual({});
   });
 
+  it("rebuilds short-window history only when an otherwise valid baseline predates a reset", async () => {
+    mocks.getMarketsWithFallback.mockResolvedValue({
+      ...marketSnapshot(),
+      markets: [{ ...marketSnapshot().markets[0], priceQuality: "qualified", priceContinuityStartedAt: "2026-09-30T11:59:50.000Z" }],
+    });
+    const rpc = vi.fn(async (_name: string, args: Parameters<typeof historyForRpcArgs>[0]) =>
+      ({ data: historyForRpcArgs(args), error: null }));
+    mocks.createPublicClient.mockReturnValue({ rpc });
+    for (const window of ["5m", "1h"] as const) {
+      expect(await getMoversSnapshot(window)).toMatchObject({ state: "rebuilding", movers: [] });
+    }
+    rpc.mockImplementationOnce(async (_name, args) => ({
+      data: historyForRpcArgs(args).map((row) => ({ ...row, market_id: "wrong" })), error: null,
+    }));
+    expect(await getMoversSnapshot("5m")).toMatchObject({ state: "collecting", movers: [] });
+    rpc.mockResolvedValueOnce({ data: [], error: null });
+    expect(await getMoversSnapshot("5m")).toMatchObject({ state: "collecting", movers: [] });
+  });
+
+  it("keeps an upstream failure visible when a durable short-window batch has no usable comparison", async () => {
+    mocks.getMarketsWithFallback.mockResolvedValue(marketSnapshot("preview"));
+    mocks.createPublicClient.mockReturnValue({ rpc: vi.fn().mockResolvedValue({
+      data: durableRows({ historical_observed_at: null }), error: null,
+    }) });
+    expect(await getMoversSnapshot("5m")).toMatchObject({ state: "upstream-error", movers: [] });
+  });
+
   it("reports insufficient history without inventing a comparison", async () => {
     mocks.createPublicClient.mockReturnValue({ rpc: vi.fn(async () => ({ data: [], error: null })) });
     const result = await getMoversSnapshot("24h", Date.parse(FETCHED_AT));
