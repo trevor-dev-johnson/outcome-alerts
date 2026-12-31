@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { alertShare, cardHistory, crossingLabels, marketShare, suggestedPost } from "./share-card";
+import { alertShare, cardHistory, crossingLabels, marketShare, socialShareLinks, shareObservationStamp, suggestedPost } from "./share-card";
 import type { Alert, Market } from "./types";
 
 const market: Market = { id:"42", identityKey:"hip4:42:"+"a".repeat(64), name:"Test market", yesCoin:"#420", noCoin:"#421", yesPrice:.4, noPrice:.6, priceQuality:"qualified", priceObservedAt:"2026-12-31T00:10:00Z" };
@@ -22,6 +22,25 @@ describe("share data", () => {
     expect(cardHistory(card,{startAt:0,endAt:Date.parse(market.priceObservedAt!),partial:true,continuityInterrupted:true,segments:[[[1,.25]],[[5,.5]]]})).toEqual([[[1,.75]],[[5,.5]]]);
     expect(cardHistory(card)).toEqual([]);
   });
+  it("reuses only movement bound to the quote instant, including genuine zero", () => {
+    const movement = { deltaPoints: 0, direction: "flat" as const, currentObservedAt: "2026-12-31T00:10:00.000Z", historicalObservedAt: "2026-12-30T00:10:00.000Z" };
+    expect(marketShare(market, "live", movement)).toMatchObject({ delta: 0 });
+    expect(marketShare(market, "live", { ...movement, currentObservedAt: "2026-12-31T00:09:59Z" })).not.toHaveProperty("delta");
+    expect(marketShare({ ...market, priceObservedAt: "invalid" }, "live", movement)).toMatchObject({ probability: null });
+    expect(shareObservationStamp("invalid")).toBe("");
+  });
+
+  it("passes only the canonical market URL to external share providers", () => {
+    const card = alertShare(alert, market.identityKey)!;
+    const links = socialShareLinks(card.marketId)!;
+    for (const [link, origin] of [[links.x, "https://x.com"], [links.telegram, "https://t.me"]]) {
+      const parsed = new URL(link);
+      expect(parsed.origin).toBe(origin);
+      expect([...parsed.searchParams]).toEqual([["url", "https://oddsup.xyz/markets/42"]]);
+    }
+    expect(socialShareLinks("42#private-alert")).toBeUndefined();
+  });
+
   it("preserves zero and negative movement in suggested posts", () => {
     const card = { kind:"mover", marketId:"42", question:market.name, previous:.4, probability:.4, window:"5m", from:"" } as const;
     expect(suggestedPost(card)).toContain("0.0 pp · 5m");

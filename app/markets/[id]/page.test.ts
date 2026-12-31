@@ -90,7 +90,7 @@ describe("public market alert handoff", () => {
     mocks.getMarketHistorySeries.mockResolvedValue(history);
   });
 
-  it("uses the market title and default social image in share metadata", async () => {
+  it("uses the market title and one market-specific preview for Open Graph and X", async () => {
     const metadata = await generateMetadata({ params: Promise.resolve({ id: market.id }) });
 
     expect(metadata.title).toEqual({ absolute: `${market.name} | OddsUp` });
@@ -98,12 +98,12 @@ describe("public market alert handoff", () => {
     expect(metadata.openGraph).toEqual(expect.objectContaining({
       title: `${market.name} | OddsUp`,
       url: "https://oddsup.xyz/markets/42",
-      images: [expect.objectContaining({ url: "https://oddsup.xyz/brand/opengraph-image.png" })],
+      images: [expect.objectContaining({ url: "https://oddsup.xyz/markets/42/social-image" })],
     }));
     expect(metadata.twitter).toEqual(expect.objectContaining({
       card: "summary_large_image",
       title: `${market.name} | OddsUp`,
-      images: [expect.objectContaining({ url: "https://oddsup.xyz/brand/opengraph-image.png" })],
+      images: [expect.objectContaining({ url: "https://oddsup.xyz/markets/42/social-image" })],
     }));
   });
 

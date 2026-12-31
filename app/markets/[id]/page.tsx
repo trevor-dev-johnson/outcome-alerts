@@ -5,7 +5,7 @@ import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BellRing, Info } f
 import { notFound } from "next/navigation";
 import { AlertForm } from "@/components/alert-form";
 import { ShareAction } from "@/components/share-action";
-import { marketShare } from "@/lib/share-card";
+import { marketShare, publicMarketLink } from "@/lib/share-card";
 import { MarketHistoryChart } from "@/components/market-history-chart";
 import { ProductShell } from "@/components/product-shell";
 import { formatProbability } from "@/lib/format";
@@ -15,7 +15,7 @@ import { formatVenueLabel } from "@/lib/market-discovery";
 import { describeMarketMovement24h, formatMarketMovement24h } from "@/lib/market-movements";
 import { getMarketsPresentationSnapshot } from "@/lib/markets-data";
 import { getMarketHistorySeries } from "@/lib/market-history-data";
-import { DEFAULT_SOCIAL_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site";
+import { DEFAULT_SOCIAL_IMAGE, SITE_NAME } from "@/lib/site";
 
 export const dynamic = "force-dynamic";
 
@@ -43,7 +43,10 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
   const description = market
     ? `Follow “${market.name}” with live YES and NO probabilities, and create a Telegram threshold alert with oddsUp.`
     : "Track a Hyperliquid HIP-4 outcome market and create a Telegram probability threshold alert with oddsUp.";
-  const url = `${SITE_URL}/markets/${encodeURIComponent(id)}`;
+  const url = publicMarketLink(id);
+  const image = market ? {
+    url: url + "/social-image", width: 1200, height: 675, type: "image/png", alt: market.name,
+  } : DEFAULT_SOCIAL_IMAGE;
 
   return {
     title: { absolute: title },
@@ -57,13 +60,13 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       siteName: SITE_NAME,
       type: "website",
       locale: "en_US",
-      images: [DEFAULT_SOCIAL_IMAGE],
+      images: [image],
     },
     twitter: {
       card: "summary_large_image",
       title,
       description,
-      images: [DEFAULT_SOCIAL_IMAGE],
+      images: [image],
     },
   };
 }

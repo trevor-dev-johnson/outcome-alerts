@@ -1,8 +1,7 @@
-import { cardHistory, crossingLabels, pct, signedPoints, type ShareCard } from "./share-card";
+import { cardHistory, crossingLabels, pct, shareObservationStamp, sharePalette as palette, signedPoints, snapshotProbability, type ShareCard } from "./share-card";
 import type { MarketHistory } from "./market-history-data";
 
 export type ShareFormat = "square" | "landscape";
-const palette = { dark: "#0b1418", neutral: "#142329", up: "#75e8d0", down: "#f87171", text: "#edf6f6", muted: "#b9cdd0" };
 let assets: Promise<HTMLImageElement> | undefined;
 function loadAssets() {
   return assets ??= (async () => {
@@ -83,7 +82,7 @@ export async function renderSharePng(card: ShareCard, format: ShareFormat, histo
     card.kind === "snapshot" && d ? tone : ink, landscape ? 30 : 32, 500, landscape ? "left" : "right");
   const crossing = card.kind === "triggered" ? crossingLabels(card.probability!, card.threshold) : undefined;
   const hero = card.kind === "mover" ? signedPoints(d ?? 0) : crossing ? crossing[0].slice(0,-1)
-    : card.kind === "alert-set" ? String(Number((card.threshold*100).toFixed(8))) : card.probability == null ? "Price unavailable" : pct(card.probability).slice(0,-1);
+    : card.kind === "alert-set" ? String(Number((card.threshold*100).toFixed(8))) : snapshotProbability(card.probability).replace(/%$/, "");
   const unit = card.kind === "mover" ? "points" : hero === "Price unavailable" ? "" : "%";
   let heroSize = unit ? (landscape ? 176 : 240) : (landscape ? 54 : 76);
   let unitSize = 0, heroWidth = 0;
@@ -100,9 +99,7 @@ export async function renderSharePng(card: ShareCard, format: ShareFormat, histo
   ctx.fillStyle = neutral ? palette.up : ink;
   ctx.fillText(hero, fx, baseline);
   if (unit) text(unit, fx+heroWidth+(unit === "%" ? 6 : 15), baseline, neutral ? palette.up : ink, unitSize, 500);
-  const stamp = card.observedAt ? new Intl.DateTimeFormat("en-US", {
-    month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York",
-  }).format(new Date(card.observedAt)) + " ET" : "";
+  const stamp = shareObservationStamp(card.observedAt);
   text(stamp, fx, landscape ? 589 : 972, ink, landscape ? 27 : 30);
   text("oddsup.xyz", right, landscape ? 589 : 972, ink, landscape ? 27 : 30, 600, "right");
   text("Not affiliated with Hyperliquid" + (card.sample ? " · Sample" : ""), fx, landscape ? 631 : 1017, ink, landscape ? 25 : 29);

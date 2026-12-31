@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, Copy, Download, Share2, X } from "lucide-react";
-import { publicMarketLink, suggestedPost, type ShareCard } from "@/lib/share-card";
+import { publicMarketLink, socialShareLinks, suggestedPost, type ShareCard } from "@/lib/share-card";
 import { renderSharePng, type ShareFormat } from "@/lib/share-renderer";
 import type { MarketHistory } from "@/lib/market-history-data";
 
@@ -93,6 +93,7 @@ export function ShareAction({ card, history, label = "Share" }: { card: ShareCar
   }
 
   const post = request ? suggestedPost(request) : "";
+  const socialLinks = request ? socialShareLinks(request.marketId) : undefined;
   const fileName = request ? `oddsup-${request.marketId}-${format}.png` : "";
   const shareFile = active ? new File([active.blob], fileName, { type: "image/png" }) : undefined;
   const canShareFile = shareFile && typeof navigator !== "undefined" && typeof navigator.share === "function"
@@ -168,6 +169,10 @@ export function ShareAction({ card, history, label = "Share" }: { card: ShareCar
             <div className="share-feedback" role="status">{feedbackFor("link")}</div>
           </div>
 
+          {socialLinks && <div className="share-quiet-actions" aria-label="Share public market link" role="group">
+            <a className="btn btn-quiet" href={socialLinks.x} target="_blank" rel="noopener noreferrer">Share on X</a>
+            <a className="btn btn-quiet" href={socialLinks.telegram} target="_blank" rel="noopener noreferrer">Share on Telegram</a>
+          </div>}
           <details className="share-post">
             <summary>Suggested post <ChevronDown size={16} aria-hidden="true" /></summary>
             <textarea aria-label="Suggested post" readOnly value={post} rows={3} />

@@ -1,6 +1,7 @@
 import { MOVER_WINDOW_RULES, type Mover } from "@/lib/movers";
 import type { MoversSnapshot } from "@/lib/movers-data";
 import type { MarketSnapshot } from "@/lib/types";
+import { CURRENT_PRICE_MAX_AGE_MS } from "@/lib/freshness";
 
 export type MarketMovement24h = {
   deltaPoints: number;
@@ -46,11 +47,13 @@ export function deriveMarketMovements24h(
   marketSnapshot: MarketSnapshot,
   moversSnapshot: MoversSnapshot,
 ): MarketMovement24hByMarket {
+  const batchAt = Date.parse(marketSnapshot.fetchedAt);
   if (
+    !Number.isFinite(batchAt) ||
     marketSnapshot.source !== "live" ||
     moversSnapshot.state !== "live" ||
     moversSnapshot.window !== "24h" ||
-    moversSnapshot.fetchedAt !== marketSnapshot.fetchedAt
+    Date.parse(moversSnapshot.fetchedAt ?? "") !== batchAt
   ) {
     return {};
   }
@@ -68,10 +71,17 @@ export function deriveMarketMovements24h(
     }
 
     const market = marketsById.get(mover.marketId);
-    const currentProbability = finiteProbability(market?.yesPrice);
-    if (currentProbability == null || mover.currentObservedAt !== marketSnapshot.fetchedAt) continue;
+    if (market?.priceQuality !== "qualified" || !market.identityKey ||
+      mover.marketIdentityKey !== market.identityKey || !market.priceObservedAt ||
+      Date.parse(mover.currentObservedAt) !== batchAt) continue;
 
-    const movement = movementFromMover(mover, currentProbability, marketSnapshot.fetchedAt);
+    const currentProbability = finiteProbability(market.yesPrice);
+    const quoteAt = Date.parse(market.priceObservedAt);
+    // The batch is timestamped with its oldest qualified quote.
+    if (currentProbability == null || currentProbability !== mover.currentProbability ||
+      !Number.isFinite(quoteAt) || quoteAt < batchAt || quoteAt - batchAt > CURRENT_PRICE_MAX_AGE_MS) continue;
+
+    const movement = movementFromMover(mover, currentProbability, market.priceObservedAt);
     if (movement) movements[mover.marketId] = movement;
   }
 

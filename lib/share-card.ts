@@ -12,18 +12,27 @@ export type ShareCard = Base & (
 
 export const validProbability = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1;
-const validTimestamp = (value: string | null | undefined): value is string =>
+export const validTimestamp = (value: string | null | undefined): value is string =>
   Boolean(value && Number.isFinite(Date.parse(value)));
 export const publicMarketLink = (marketId: string) => SITE_URL + "/markets/" + encodeURIComponent(marketId);
 
-export function marketShare(market: Market, source: MarketSource, movement?: MarketMovement24h): ShareCard {
+export function socialShareLinks(marketId: string) {
+  if (!/^\d{1,120}$/.test(marketId)) return undefined;
+  const query = new URLSearchParams({ url: publicMarketLink(marketId) });
+  return {
+    x: "https://x.com/intent/tweet?" + query,
+    telegram: "https://t.me/share/url?" + query,
+  };
+}
+
+export function marketShare(market: Market, source: MarketSource, movement?: MarketMovement24h): Extract<ShareCard, { kind: "snapshot" }> {
   const qualified = source === "live" && market.priceQuality === "qualified" &&
     validProbability(market.yesPrice) && validTimestamp(market.priceObservedAt);
   return {
     kind: "snapshot", marketId: market.id, question: market.name, category: market.category,
     probability: qualified ? market.yesPrice : null,
     ...(qualified ? { observedAt: market.priceObservedAt!, identity: market.identityKey } : {}),
-    ...(qualified && movement && movement.currentObservedAt === market.priceObservedAt && Number.isFinite(movement.deltaPoints)
+    ...(qualified && movement && Date.parse(movement.currentObservedAt) === Date.parse(market.priceObservedAt!) && Number.isFinite(movement.deltaPoints)
       ? { delta: movement.deltaPoints } : {}),
   };
 }
@@ -53,6 +62,15 @@ export function cardHistory(card: ShareCard, history?: MarketHistory) {
 }
 
 export const pct = (value: number) => (value * 100).toFixed(1) + "%";
+export const snapshotProbability = (value: number | null) => value == null ? "Price unavailable" : pct(value);
+export const sharePalette = { dark: "#0b1418", neutral: "#142329", up: "#75e8d0", down: "#f87171", text: "#edf6f6", muted: "#b9cdd0" };
+
+export function shareObservationStamp(observedAt?: string) {
+  if (!validTimestamp(observedAt)) return "";
+  return new Intl.DateTimeFormat("en-US", {
+    month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "America/New_York",
+  }).format(new Date(observedAt)) + " ET";
+}
 export function crossingLabels(price: number, threshold: number) {
   for (let places = 1; places <= 15; places++) {
     const labels = [price, threshold].map(value => (value * 100).toFixed(places) + "%");
@@ -67,7 +85,7 @@ export function suggestedPost(card: ShareCard) {
   const data = card.kind === "mover" ? `YES ${pct(card.previous)} → ${pct(card.probability)} (${signedPoints((card.probability - card.previous) * 100)} pp · ${card.window})`
     : card.kind === "triggered" ? `${card.side} crossed ${card.direction} ${crossingLabels(card.probability!, card.threshold)[1]}`
       : card.kind === "alert-set" ? `Watching ${card.side} cross ${card.direction} ${pct(card.threshold)}`
-        : card.probability == null ? "Price unavailable" : `YES ${pct(card.probability)}`;
+        : card.probability == null ? snapshotProbability(null) : `YES ${snapshotProbability(card.probability)}`;
   const asOf = validTimestamp(card.observedAt) ? " · " + new Date(card.observedAt).toISOString().slice(0, 16).replace("T", " ") + " UTC" : "";
   return `${card.sample ? "Sample · " : ""}${card.question}\n${data}${asOf}\n${publicMarketLink(card.marketId)}`;
 }

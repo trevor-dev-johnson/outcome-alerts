@@ -11,6 +11,8 @@ vi.mock("@/lib/movers-data", () => ({ getMoversSnapshot: mocks.getMoversSnapshot
 import { getMarketsPresentationSnapshot } from "@/lib/markets-data";
 
 const fetchedAt = "2026-10-02T12:00:00.000Z";
+const priceObservedAt = "2026-10-02T12:00:03.000Z";
+const identityKey = "hip4:42:" + "a".repeat(64);
 
 describe("Markets presentation data", () => {
   beforeEach(() => {
@@ -19,7 +21,7 @@ describe("Markets presentation data", () => {
       source: "live",
       fetchedAt,
       volume24hUsd: 100,
-      markets: [{ id: "42", name: "Market", yesCoin: "#420", noCoin: "#421", yesPrice: 0.6, noPrice: 0.4 }],
+      markets: [{ id: "42", identityKey, priceObservedAt, priceQuality: "qualified", name: "Market", yesCoin: "#420", noCoin: "#421", yesPrice: 0.6, noPrice: 0.4 }],
     });
     mocks.getMoversSnapshot.mockResolvedValue({
       state: "live",
@@ -29,6 +31,7 @@ describe("Markets presentation data", () => {
       insufficientHistoryCount: 0,
       movers: [{
         marketId: "42",
+        marketIdentityKey: identityKey,
         marketName: "Market",
         closesAt: null,
         currentProbability: 0.6,
@@ -52,7 +55,7 @@ describe("Markets presentation data", () => {
       expect.any(Number),
       expect.objectContaining({ source: "live", fetchedAt }),
     );
-    expect(result.movement24hByMarket["42"]).toMatchObject({ deltaPoints: 10, direction: "up" });
+    expect(result.movement24hByMarket["42"]).toMatchObject({ deltaPoints: 10, direction: "up", currentObservedAt: priceObservedAt });
     expect(result.sparkline24hByMarket).toEqual({});
   });
 });
