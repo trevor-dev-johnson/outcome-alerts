@@ -86,10 +86,7 @@ export async function marketSocialImage(card: Extract<ShareCard, { kind: "snapsh
           </span>
           {stamp && <span style={{ fontSize: 24, color: tide.muted }}>{stamp}</span>}
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <span style={{ fontSize: 25, fontWeight: 600 }}>oddsup.xyz</span>
-          <span style={{ fontSize: 22, color: tide.muted }}>Not affiliated with Hyperliquid</span>
-        </div>
+        <span style={{ fontSize: 25, fontWeight: 600, marginBottom: 34 }}>oddsup.xyz</span>
       </div>
     </div>,
     {

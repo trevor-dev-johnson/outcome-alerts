@@ -102,7 +102,7 @@ export async function renderSharePng(card: ShareCard, format: ShareFormat, histo
   const stamp = shareObservationStamp(card.observedAt);
   text(stamp, fx, landscape ? 589 : 972, ink, landscape ? 27 : 30);
   text("oddsup.xyz", right, landscape ? 589 : 972, ink, landscape ? 27 : 30, 600, "right");
-  text("Not affiliated with Hyperliquid" + (card.sample ? " · Sample" : ""), fx, landscape ? 631 : 1017, ink, landscape ? 25 : 29);
+  if (card.sample) text("Sample", fx, landscape ? 631 : 1017, ink, landscape ? 25 : 29);
 
   if (card.kind === "triggered") {
     const crossingText = `${direction === "above" ? "↑" : "↓"}  ${card.side} crossed ${card.direction} ${crossing![1]}.`;
