@@ -30,9 +30,18 @@ export const HYPERLIQUID_BOOTSTRAP_MAX_ATTEMPTS = 3;
 const HYPERLIQUID_MAX_IN_FLIGHT_POSTS = 100;
 const HYPERLIQUID_MAX_MESSAGES_PER_MINUTE = 2_000;
 const MESSAGE_WINDOW_MS = 60_000;
-const HEARTBEAT_MESSAGE_RESERVE = 2;
+// Nested rolling reserves. Only catalog edits and replacement sockets can
+// use the last 100 frames, and only pings can use the last 20.
+const BACKGROUND_RESERVE = 200;
+const MAX_BOOK_POSTS_PER_MINUTE = 480;
+const ACTIVATION_POST_RESERVE = 40;
+const ALERT_RESERVE = 100;
+const HEARTBEAT_MESSAGE_RESERVE = 20;
+const ISOLATED_PROBE_CAP_MS = 300_000;
 const BOOTSTRAP_STALL_MS = 30_000;
 const ALERT_BASELINE_PRIME_COOLDOWN_MS = 15_000;
+const ACK_TIMEOUT_MS = 15_000;
+const MAX_SUBSCRIPTION_RETRIES = 2;
 const BOOK_SUBSCRIPTION = "l2Book";
 
 export class HyperliquidStream {
@@ -48,6 +57,17 @@ export class HyperliquidStream {
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private heartbeatTimeout: NodeJS.Timeout | null = null;
   private heartbeatDeadline: number | null = null;
+  private watchdog: NodeJS.Timeout | null = null;
+  private missing = new Map<string, { since: number; due: number; retries: number; isolated: boolean }>();
+  private degradedSince: number | null = null;
+  private lastRecoveredAt: string | null = null;
+  private retryMessages = 0;
+  private acknowledgedAfterRetry = 0;
+  private recoveryReconnects = 0;
+  private upstreamErrors = 0;
+  private lastErrorLog = -Infinity;
+  private healthySince: number | null = null;
+  private postTimes: number[] = [];
   private reconnectAttempt = 0;
   private sentAt: number[] = [];
   private stopped = true;
@@ -60,7 +80,7 @@ export class HyperliquidStream {
   private bootstrappedPairs = new Set<string>();
   private bootstrapTimer: NodeJS.Timeout | null = null;
   private nextPostId = 1;
-  private pendingBookRequests = new Map<number, { coin: string; pair: readonly [string, string]; sentAt: number }>();
+  private pendingBookRequests = new Map<number, { coin: string; pair: readonly [string, string]; sentAt: number; retired?: boolean }>();
   private bootstrapAttempts = new Map<string, number>();
   private lastAlertBaselinePrime = new Map<string, number>();
 
@@ -79,6 +99,9 @@ export class HyperliquidStream {
 
   stop() {
     this.stopped = true;
+    this.healthySince = null;
+    this.degradedSince = null;
+    this.clearRecovery();
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.clearHeartbeat();
@@ -95,13 +118,22 @@ export class HyperliquidStream {
   }
 
   setCoins(nextCoins: Iterable<string>, watched: ReadonlySet<string> = new Set()) {
-    this.watchedCoins = new Set(watched);
-    const requested = new Set(nextCoins);
+    const catalog = new Set(nextCoins);
+    const priority = new Set<string>();
+    for (const pair of this.coinPairs) {
+      if (pair.some(side => watched.has(side))) {
+        for (const side of pair) if (catalog.has(side)) priority.add(side);
+      }
+    }
+    for (const side of watched) if (catalog.has(side)) priority.add(side);
+    this.watchedCoins = priority;
+    const requested = new Set([...priority, ...catalog]);
     const selected = new Set([...requested].slice(0, HYPERLIQUID_MAX_SUBSCRIPTIONS));
     const capacityRejected = new Set([...requested].slice(HYPERLIQUID_MAX_SUBSCRIPTIONS));
     const subscriptionChanges = [...this.coins].filter((coin) => !selected.has(coin)).length
       + [...selected].filter((coin) => !this.coins.has(coin)).length;
-    if (this.connected && !this.messageCapacity(subscriptionChanges + HEARTBEAT_MESSAGE_RESERVE)) {
+    if (this.connected && subscriptionChanges > 0
+      && !this.messageCapacity(subscriptionChanges + HEARTBEAT_MESSAGE_RESERVE)) {
       // Reconnect with the complete current selection once the shared send
       // budget permits it. Never pretend an unsent change was acknowledged.
       this.connected = false;
@@ -114,11 +146,17 @@ export class HyperliquidStream {
     for (const coin of this.coins) {
       if (selected.has(coin)) continue;
       this.pendingQuotes.delete(coin);
+      this.missing.delete(coin);
+      for (const request of this.pendingBookRequests.values()) {
+        if (request.pair.includes(coin)) {
+          request.retired = true;
+          this.bootstrappedPairs.delete(this.pairKey(request.pair));
+        }
+      }
       if (this.connected) this.send("unsubscribe", coin);
     }
     for (const coin of selected) {
       if (!this.coins.has(coin) && this.connected) {
-        this.pendingCoins.add(coin);
         this.send("subscribe", coin);
       }
     }
@@ -170,7 +208,131 @@ export class HyperliquidStream {
     };
   }
 
-  private reportCoverage() { this.onCoverage(this.coverage()); }
+  recoveryMetrics() {
+    const now = Date.now();
+    let oldestPendingMs = 0, isolatedSubscriptions = 0;
+    for (const [coin, state] of this.missing) {
+      if (state.isolated) isolatedSubscriptions++;
+      if (this.pendingCoins.has(coin)) oldestPendingMs = Math.max(oldestPendingMs, now - state.since);
+    }
+    let fullyMonitoredMarkets = 0, partiallyMonitoredMarkets = 0;
+    let activeAlertMarkets = 0, fullyMonitoredAlertMarkets = 0, partiallyMonitoredAlertMarkets = 0;
+    for (const pair of this.coinPairs) {
+      const sides = pair.filter(coin => this.acknowledgedCoins.has(coin)).length;
+      if (sides === 2) fullyMonitoredMarkets++;
+      if (sides === 1) partiallyMonitoredMarkets++;
+      if (!pair.some(coin => this.watchedCoins.has(coin))) continue;
+      activeAlertMarkets++;
+      if (sides === 2) fullyMonitoredAlertMarkets++;
+      if (sides === 1) partiallyMonitoredAlertMarkets++;
+    }
+    return {
+      coveragePercent: this.requestedCoins.size ? 100 * this.acknowledgedCoins.size / this.requestedCoins.size : null,
+      oldestPendingMs, isolatedSubscriptions, degradedMs: this.degradedSince === null ? 0 : now - this.degradedSince,
+      fullyMonitoredMarkets, partiallyMonitoredMarkets,
+      completelyUnmonitoredMarkets: this.coinPairs.length - fullyMonitoredMarkets - partiallyMonitoredMarkets,
+      activeAlertMarkets, fullyMonitoredAlertMarkets, partiallyMonitoredAlertMarkets,
+      unmonitoredAlertMarkets: activeAlertMarkets - fullyMonitoredAlertMarkets - partiallyMonitoredAlertMarkets,
+      retryMessages: this.retryMessages, acknowledgedAfterRetry: this.acknowledgedAfterRetry,
+      recoveryReconnects: this.recoveryReconnects,
+      upstreamErrors: this.upstreamErrors, lastRecoveredAt: this.lastRecoveredAt,
+    };
+  }
+
+  private reportCoverage() {
+    this.onCoverage(this.coverage());
+    if (this.stopped) return;
+    const now = Date.now();
+    if (this.connected && this.acknowledgedCoins.size === this.coins.size) {
+      this.healthySince ??= now;
+    } else this.healthySince = null;
+    if (!this.requestedCoins.size) this.degradedSince = null;
+    else if (this.acknowledgedCoins.size < this.requestedCoins.size) this.degradedSince ??= now;
+    else if (this.degradedSince !== null) {
+      const durationMs = now - this.degradedSince;
+      this.degradedSince = null;
+      if (durationMs >= ACK_TIMEOUT_MS || this.reconnectAttempt > 0) {
+        this.lastRecoveredAt = new Date(now).toISOString();
+        console.info(JSON.stringify({ event: "hyperliquid_coverage_restored", durationMs, ...this.recoveryMetrics() }));
+      }
+    }
+  }
+
+  private clearRecovery() {
+    if (this.watchdog) clearInterval(this.watchdog);
+    this.watchdog = null;
+    this.missing.clear();
+    this.rejectedCoins.clear();
+  }
+
+  private recover(socket: WebSocket) {
+    if (this.socket !== socket || !this.connected || socket.readyState !== WebSocket.OPEN) return;
+    const now = Date.now();
+    if (this.healthySince !== null && now - this.healthySince >= 60_000) this.reconnectAttempt = 0;
+    if (!this.missing.size) return;
+    // Count only failures that have exhausted their own acknowledgement
+    // deadlines. New catalog entries cannot turn a lone failure into an outage.
+    let exhausted = 0, due = false;
+    for (const state of this.missing.values()) {
+      if (now >= state.due) due = true;
+      if (state.isolated || (state.retries >= MAX_SUBSCRIPTION_RETRIES && now >= state.due)) exhausted++;
+    }
+    const widespread = exhausted >= Math.max(2, Math.ceil(this.coins.size * 0.05));
+    if (widespread) {
+      if (!this.messageCapacity(this.coins.size + HEARTBEAT_MESSAGE_RESERVE)) return;
+      this.recoveryReconnects++;
+      console.warn(JSON.stringify({ event: "hyperliquid_recovery_reconnect", exhausted, missing: this.missing.size }));
+      socket.terminate();
+      return;
+    }
+    if (!due) return;
+    let sent = 0, newlyIsolated = 0;
+    // Selection order tracks newly armed alert pairs even during recovery.
+    for (const coin of this.coins) {
+      const state = this.missing.get(coin);
+      if (!state || now < state.due) continue;
+      if (state.retries >= MAX_SUBSCRIPTION_RETRIES && !state.isolated) {
+        state.isolated = true;
+        newlyIsolated++;
+      }
+      // Watched books lead the retry queue, but leave activation POSTs room.
+      if (!this.messageCapacity(1 + BACKGROUND_RESERVE)) continue;
+      this.send("subscribe", coin);
+      this.retryMessages++;
+      sent++;
+    }
+    if (newlyIsolated) {
+      console.warn(JSON.stringify({ event: "hyperliquid_subscription_isolated", newlyIsolated }));
+    }
+    if (sent) {
+      console.warn(JSON.stringify({ event: "hyperliquid_subscription_retry", sent, missing: this.missing.size }));
+      this.reportCoverage();
+    }
+  }
+
+  private acknowledge(coin: string) {
+    if (this.missing.get(coin)?.retries) this.acknowledgedAfterRetry++;
+    this.missing.delete(coin);
+    this.pendingCoins.delete(coin);
+    this.rejectedCoins.delete(coin);
+    this.acknowledgedCoins.add(coin);
+    this.reportCoverage();
+    this.queueBootstrapPairs();
+  }
+
+  private upstreamError(coin?: string) {
+    this.upstreamErrors++;
+    const correlated = !!coin && this.missing.has(coin);
+    if (correlated) {
+      this.pendingCoins.delete(coin);
+      this.rejectedCoins.add(coin);
+      this.reportCoverage();
+    }
+    if (Date.now() - this.lastErrorLog >= 10_000) {
+      this.lastErrorLog = Date.now();
+      console.warn(JSON.stringify({ event: "hyperliquid_upstream_error", correlated, count: this.upstreamErrors }));
+    }
+  }
 
   private connect() {
     if (this.stopped) return;
@@ -185,15 +347,15 @@ export class HyperliquidStream {
     }
     console.info("hyperliquid_connecting", { attempt: this.reconnectAttempt + 1 });
     this.onStatus("connecting");
-    const socket = new WebSocket(this.url);
+    const socket = new WebSocket(this.url, { handshakeTimeout: 15_000 });
     this.socket = socket;
     socket.on("open", () => {
-      if (this.socket !== socket || this.stopped) return;
+      if (this.socket !== socket || this.stopped || this.connected) return;
       if (!this.messageCapacity(this.coins.size + HEARTBEAT_MESSAGE_RESERVE)) {
         socket.close();
         return;
       }
-      this.reconnectAttempt = 0;
+      this.watchdog = setInterval(() => this.recover(socket), 1_000);
       this.connected = true;
       this.acknowledgedCoins.clear();
       this.rejectedCoins.clear();
@@ -206,7 +368,7 @@ export class HyperliquidStream {
       this.startHeartbeat(socket);
     });
     socket.on("message", (raw) => {
-      if (this.socket !== socket || socket.readyState !== WebSocket.OPEN) return;
+      if (this.socket !== socket || !this.connected || socket.readyState !== WebSocket.OPEN) return;
       if (this.heartbeatDeadline != null && Date.now() >= this.heartbeatDeadline) {
         this.expireHeartbeat(socket);
         return;
@@ -214,6 +376,7 @@ export class HyperliquidStream {
       this.handleMessage(String(raw));
     });
     socket.on("error", (error) => {
+      if (this.socket !== socket || this.stopped) return;
       this.onStatus("error");
       console.error("hyperliquid_socket_error", { error: privacySafeError(error) });
     });
@@ -224,6 +387,7 @@ export class HyperliquidStream {
       this.pendingQuotes.clear();
       this.acknowledgedCoins.clear();
       this.pendingCoins.clear();
+      this.clearRecovery();
       this.clearHeartbeat();
       this.clearBootstrap();
       console.warn("hyperliquid_disconnected", { code });
@@ -315,7 +479,11 @@ export class HyperliquidStream {
         }
         break;
       }
-      if (!this.messageCapacity(2 + HEARTBEAT_MESSAGE_RESERVE)) break;
+      while (this.postTimes.length && this.postTimes[0] <= Date.now() - MESSAGE_WINDOW_MS) this.postTimes.shift();
+      const watched = this.bootstrapQueue[0]?.some(side => this.watchedCoins.has(side));
+      const reserve = watched ? ALERT_RESERVE : BACKGROUND_RESERVE;
+      const postLimit = MAX_BOOK_POSTS_PER_MINUTE - (watched ? 0 : ACTIVATION_POST_RESERVE);
+      if (this.postTimes.length + 2 > postLimit || !this.messageCapacity(2 + reserve)) break;
       const pair = this.bootstrapQueue.shift();
       if (!pair) break;
       const key = this.pairKey(pair);
@@ -324,6 +492,7 @@ export class HyperliquidStream {
       this.bootstrappedPairs.add(key);
       this.bootstrapAttempts.set(key, (this.bootstrapAttempts.get(key) ?? 0) + 1);
       for (const coin of pair) {
+        this.postTimes.push(Date.now());
         const id = this.nextPostId++;
         this.pendingBookRequests.set(id, { coin, pair, sentAt: Date.now() });
         this.sendFrame(this.socket, {
@@ -354,6 +523,21 @@ export class HyperliquidStream {
 
   private send(method: "subscribe" | "unsubscribe", coin: string) {
     if (this.socket?.readyState !== WebSocket.OPEN) return;
+    if (method === "subscribe") {
+      const now = Date.now();
+      const previous = this.missing.get(coin);
+      // After two fast retries, isolated books get one probe at a time
+      // with exponential spacing capped at five minutes, indefinitely.
+      const retries = previous ? Math.min(previous.retries + 1, 5) : 0;
+      const delay = Math.min(ISOLATED_PROBE_CAP_MS, ACK_TIMEOUT_MS * 2 ** retries);
+      this.missing.set(coin, {
+        since: previous?.since ?? now, retries,
+        isolated: previous?.isolated ?? false,
+        due: now + delay + Math.floor(Math.random() * 1_000),
+      });
+      this.rejectedCoins.delete(coin);
+      this.pendingCoins.add(coin);
+    }
     this.sendFrame(this.socket, { method, subscription: { type: BOOK_SUBSCRIPTION, coin } });
   }
 
@@ -386,21 +570,20 @@ export class HyperliquidStream {
         console.debug("hyperliquid_heartbeat_received");
         return;
       }
+      if (message.channel === "error") {
+        const sub = message.data?.subscription;
+        this.upstreamError(sub?.type === BOOK_SUBSCRIPTION ? sub.coin : undefined);
+        return;
+      }
       if (message.channel === "subscriptionResponse") {
         const coin = message.data?.subscription?.coin;
         if (message.data?.subscription?.type !== BOOK_SUBSCRIPTION || message.data.method === "unsubscribe"
-          || !coin || !this.coins.has(coin)) return;
-        this.pendingCoins.delete(coin);
-        if (message.data.status && message.data.status !== "ok") {
-          this.acknowledgedCoins.delete(coin);
-          this.rejectedCoins.add(coin);
-          this.pendingQuotes.delete(coin);
-        } else {
-          this.rejectedCoins.delete(coin);
-          this.acknowledgedCoins.add(coin);
+          || !coin || !this.missing.has(coin)) return;
+        if (message.data.status != null && message.data.status !== "ok") {
+          this.upstreamError(coin);
+          return;
         }
-        this.reportCoverage();
-        this.queueBootstrapPairs();
+        this.acknowledge(coin);
         return;
       }
       if (message.channel === "post") {
@@ -413,6 +596,7 @@ export class HyperliquidStream {
         const request = this.pendingBookRequests.get(id);
         if (!request) return;
         this.pendingBookRequests.delete(id);
+        if (request.retired) return;
         const payload = post.data?.response?.payload;
         const data = payload?.data;
         if (post.data?.response?.type !== "info" || payload?.type !== "l2Book" || data?.coin !== request.coin) {
@@ -430,13 +614,10 @@ export class HyperliquidStream {
         return;
       }
       if (message.channel !== BOOK_SUBSCRIPTION || !message.data?.coin) return;
-      if (!this.coins.has(message.data.coin)) return;
+      if (!this.coins.has(message.data.coin) || !Number.isFinite(message.data.time)
+        || !Array.isArray(message.data.levels) || message.data.levels.length !== 2) return;
       if (!this.acknowledgedCoins.has(message.data.coin)) {
-        this.pendingCoins.delete(message.data.coin);
-        this.rejectedCoins.delete(message.data.coin);
-        this.acknowledgedCoins.add(message.data.coin);
-        this.reportCoverage();
-        this.queueBootstrapPairs();
+        this.acknowledge(message.data.coin);
       }
       // The outcome BBO channel can omit levels present in the L2 feed.
       // Use the actual top level from each L2 side and preserve missing levels.
@@ -457,7 +638,7 @@ export class HyperliquidStream {
   }
 
   private enqueueQuote(quote: BookQuote) {
-    if (this.stopped || !this.coins.has(quote.coin)) return;
+    if (this.stopped || !this.acknowledgedCoins.has(quote.coin)) return;
     // Keep only the newest waiting quote per subscribed coin. This bounds memory
     // while preserving per-coin ordering through slow database/delivery work.
     this.pendingQuotes.set(quote.coin, quote);

@@ -13,7 +13,7 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 
-type RecordResult = { inserted: number; cleaned: boolean; publishedAt: string | null };
+type RecordResult = { attempted: number; conflicts: number; inserted: number; cleaned: boolean; publishedAt: string | null };
 
 function healthHarness() {
   return {
@@ -45,7 +45,7 @@ function harness(options: {
     stop: vi.fn(),
   };
   const history = {
-    record: vi.fn(options.record ?? (async () => ({ inserted: 1, cleaned: false, publishedAt: "2026-12-08T12:00:00.000Z" }))),
+    record: vi.fn(options.record ?? (async () => ({ attempted: 1, conflicts: 0, inserted: 1, cleaned: false, publishedAt: "2026-12-08T12:00:00.000Z" }))),
   };
   const bot = {
     start: vi.fn(options.botStart ?? (() => polling.promise)),
@@ -275,7 +275,7 @@ describe("WorkerRuntime graceful shutdown", () => {
     const polling = deferred<void>();
     const evaluator = { refresh: vi.fn(), beginShutdown: vi.fn(), drain: vi.fn(async () => undefined) };
     const stream = { setCoins: vi.fn(), start: vi.fn(), stop: vi.fn() };
-    const history = { record: vi.fn(async () => ({ inserted: 0, cleaned: false, publishedAt: "2026-12-08T12:00:00.000Z" })) };
+    const history = { record: vi.fn(async () => ({ attempted: 0, conflicts: 0, inserted: 0, cleaned: false, publishedAt: "2026-12-08T12:00:00.000Z" })) };
     const bot = { start: vi.fn(() => polling.promise), stop: vi.fn(async () => { polling.resolve(); }) };
     const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
       alertSyncIntervalMs: 30_000,
@@ -341,7 +341,7 @@ describe("WorkerRuntime graceful shutdown", () => {
       record: async () => {
         attempt += 1;
         if (attempt <= 2) throw new Error("snapshot unavailable");
-        return { inserted: 0, cleaned: false, publishedAt: "2026-12-08T12:05:00.000Z" };
+        return { attempted: 0, conflicts: 0, inserted: 0, cleaned: false, publishedAt: "2026-12-08T12:05:00.000Z" };
       },
     });
     await runtime.start();
@@ -402,7 +402,7 @@ describe("WorkerRuntime graceful shutdown", () => {
     const starting = runtime.start();
 
     const stopping = runtime.requestShutdown("SIGINT");
-    recording.resolve({ inserted: 239, cleaned: false, publishedAt: "2026-12-08T12:00:00.000Z" });
+    recording.resolve({ attempted: 239, conflicts: 0, inserted: 239, cleaned: false, publishedAt: "2026-12-08T12:00:00.000Z" });
     await Promise.all([starting, stopping]);
 
     expect(stream.start).not.toHaveBeenCalled();

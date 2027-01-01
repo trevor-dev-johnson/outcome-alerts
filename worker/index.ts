@@ -92,17 +92,20 @@ async function main() {
   }, (status) => health.recordUpstreamAvailability(
     status === "connected" ? "available" : status === "stopped" ? "stopped" : "unavailable",
   ), (coverage) => {
-    stream.setCoinPairs(prices.coinPairs());
     prices.setMonitoredCoins(coverage.acknowledgedCoins);
     health.recordSubscriptionCoverage({ ...coverage, ...prices.monitoringCoverage() });
   });
+  health.observeCoverage(() => ({ recovery: stream.recoveryMetrics(), history: history.recordingMetrics() }));
   const runtime = new WorkerRuntime(evaluator, stream, history, bot, {
     alertSyncIntervalMs: getAlertSyncInterval(),
     historyIntervalMs: QUALIFIED_SNAPSHOT_INTERVAL_MS,
     shutdownTimeoutMs: getWorkerShutdownTimeout(),
     deliveryMode,
     historyEnabled: schemaCompatibility === "compatible",
-    catalogCoins: () => prices.coins(),
+    catalogCoins: () => {
+      stream.setCoinPairs(prices.coinPairs());
+      return prices.coins();
+    },
     health,
     lease,
     leaseHeartbeatMs: WORKER_LEASE_HEARTBEAT_MS,

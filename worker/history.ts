@@ -51,7 +51,7 @@ export type CurrentMarketSnapshotRow = {
 };
 
 export interface MarketHistoryStore {
-  insertBucket(rows: MarketHistoryRow[]): Promise<void>;
+  insertBucket(rows: MarketHistoryRow[]): Promise<number>;
   publishCurrentSnapshot(observedAt: string, rows: CurrentMarketSnapshotRow[]): Promise<void>;
   deleteBefore(cutoff: string): Promise<void>;
 }
@@ -70,7 +70,9 @@ export function createSupabaseMarketHistoryStore(
       if (error) throw error;
       // The RPC returns a count. With a partial insert we cannot identify the
       // rows that conflicted with existing buckets, so omit that batch.
+      if (!Number.isInteger(data) || data < 0 || data > rows.length) throw new Error("invalid_history_count");
       if (data === rows.length) onInserted?.(rows);
+      return data as number;
     },
     async publishCurrentSnapshot(observedAt, rows) {
       const { error } = await supabase.rpc("publish_worker_market_snapshot_with_worker_lease", {
@@ -98,7 +100,14 @@ type MarketHistoryRecorderOptions = {
 };
 
 export class MarketHistoryRecorder {
-  private inFlight: Promise<{ inserted: number; cleaned: boolean; publishedAt: string | null }> | null = null;
+  private covered = new Set<string>();
+  private currentBucket = "";
+  private latest: { bucketAt: string; recordedAt: string; coveredMarkets: number; catalogMarkets: number;
+    qualifiedMarkets: number; attempted: number; inserted: number; conflicts: number } | null = null;
+
+  recordingMetrics() { return this.latest; }
+
+  private inFlight: ReturnType<MarketHistoryRecorder["recordOnce"]> | null = null;
   private lastCleanupAt = 0;
   private readonly now: () => number;
   private readonly retry: RetryOptions;
@@ -254,9 +263,20 @@ export class MarketHistoryRecorder {
       });
     }
 
-    if (snapshotRows.length === 0) return { inserted: 0, cleaned: false, publishedAt: null };
-
-    if (rows.length > 0) await withRetry(() => this.store.insertBucket(rows), this.retry);
+    const inserted = rows.length ? await withRetry(() => this.store.insertBucket(rows), this.retry) : 0;
+    const bucketAt = new Date(bucketStart(ingestedAtMs)).toISOString();
+    if (bucketAt !== this.currentBucket) {
+      this.currentBucket = bucketAt;
+      this.covered.clear();
+    }
+    // A successful ON CONFLICT DO NOTHING also proves that key exists.
+    for (const row of rows) if (row.bucket_at === bucketAt) this.covered.add(row.market_identity_key);
+    const counts = { attempted: rows.length, inserted, conflicts: rows.length - inserted };
+    this.latest = {
+      ...counts, bucketAt, recordedAt: ingestedAt, catalogMarkets: snapshotRows.length,
+      qualifiedMarkets: rows.length, coveredMarkets: this.covered.size,
+    };
+    if (!snapshotRows.length) return { ...counts, cleaned: false, publishedAt: null };
     await withRetry(
       () => this.store.publishCurrentSnapshot(ingestedAt, snapshotRows),
       this.retry,
@@ -270,6 +290,6 @@ export class MarketHistoryRecorder {
       cleaned = true;
     }
 
-    return { inserted: rows.length, cleaned, publishedAt: ingestedAt };
+    return { ...counts, cleaned, publishedAt: ingestedAt };
   }
 }

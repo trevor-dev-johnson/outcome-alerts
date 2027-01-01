@@ -1,4 +1,11 @@
+import type { HyperliquidStream } from "./hyperliquid";
+import type { MarketHistoryRecorder } from "./history";
 import type { AlertDeliveryMode } from "./config";
+
+type CoverageReader = () => {
+  recovery: ReturnType<HyperliquidStream["recoveryMetrics"]>;
+  history: ReturnType<MarketHistoryRecorder["recordingMetrics"]>;
+};
 
 export type SchemaCompatibilityStatus = "compatible" | "incompatible" | "unknown";
 export type WorkerHealthStatus = "starting" | "healthy" | "stopping" | "degraded";
@@ -15,6 +22,9 @@ export function getSourceCommit(environment: Record<string, string | undefined> 
 }
 
 export class WorkerHealthReporter {
+  private readCoverage?: CoverageReader;
+  observeCoverage(read: CoverageReader) { this.readCoverage = read; }
+
   private status: WorkerHealthStatus = "starting";
   private lastObservationAt: string | null = null;
   private lastQualifiedObservationAt: string | null = null;
@@ -121,6 +131,7 @@ export class WorkerHealthReporter {
       return { status: ageSeconds <= 60 ? "fresh" as const : "stale" as const, ageSeconds };
     };
     return {
+      ...this.readCoverage?.(),
       sourceCommit: this.sourceCommit,
       deliveryMode: this.deliveryMode,
       health: this.status,
@@ -154,7 +165,11 @@ export class WorkerHealthReporter {
   }
 
   private report() {
-    console.info("worker_health", this.snapshot());
+    const health = this.snapshot();
+    console.info(JSON.stringify({ event: "worker_health", ...health }));
+    if (health.recovery && health.recovery.degradedMs >= 15_000 && this.status !== "stopping") {
+      console.warn(JSON.stringify({ event: "hyperliquid_coverage_degraded", ...health.subscriptionCoverage, ...health.recovery }));
+    }
   }
 
   private recomputeStatus() {

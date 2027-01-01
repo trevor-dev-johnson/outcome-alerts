@@ -40,11 +40,13 @@ class MemoryStore implements MarketHistoryStore {
   snapshots: Array<{ observedAt: string; rows: CurrentMarketSnapshotRow[] }> = [];
 
   async insertBucket(rows: MarketHistoryRow[]) {
+    const before = this.rows.size;
     this.insertCalls += 1;
     for (const row of rows) {
       const key = `${row.market_identity_key}:${row.bucket_at}`;
       if (!this.rows.has(key)) this.rows.set(key, row);
     }
+    return this.rows.size - before;
   }
 
   async publishCurrentSnapshot(observedAt: string, rows: CurrentMarketSnapshotRow[]) {
@@ -70,7 +72,7 @@ describe("market history recorder", () => {
       activeMarket({ id: "missing", identityKey: `hip4:missing:${"d".repeat(64)}`, yesCoin: "#missing0", noCoin: "#missing1", yesPrice: null }),
     ], { now: () => NOW, retry: noRetry });
 
-    await expect(recorder.record()).resolves.toEqual({ inserted: 1, cleaned: true, publishedAt: "2026-09-30T12:02:00.000Z" });
+    await expect(recorder.record()).resolves.toEqual({ attempted: 1, conflicts: 0, inserted: 1, cleaned: true, publishedAt: "2026-09-30T12:02:00.000Z" });
     expect([...store.rows.values()]).toEqual([{
       market_id: "101",
       market_identity_key: `hip4:101:${"a".repeat(64)}`,
@@ -145,6 +147,19 @@ describe("market history recorder", () => {
     expect(store.insertCalls).toBe(1);
   });
 
+  it("counts partial RPC conflicts as confirmed bucket coverage without attributing inserts", async () => {
+    const cache = vi.fn();
+    const rpc = vi.fn(async () => ({ data: 1, error: null }));
+    const store = createSupabaseMarketHistoryStore({ rpc } as never, "holder", cache);
+    const recorder = new MarketHistoryRecorder(store, async () => [
+      activeMarket(),
+      activeMarket({ id: "102", identityKey: `hip4:102:${"b".repeat(64)}`, yesCoin: "#1020", noCoin: "#1021" }),
+    ], { now: () => NOW });
+    expect(await recorder.record()).toMatchObject({ attempted: 2, inserted: 1, conflicts: 1 });
+    expect(recorder.recordingMetrics()).toMatchObject({ coveredMarkets: 2, qualifiedMarkets: 2 });
+    expect(cache).not.toHaveBeenCalled();
+  });
+
   it("remains idempotent across worker restarts in the same bucket", async () => {
     const store = new MemoryStore();
     const first = new MarketHistoryRecorder(store, async () => [activeMarket()], {
@@ -165,7 +180,8 @@ describe("market history recorder", () => {
     });
 
     await first.record();
-    await restarted.record();
+    expect(await restarted.record()).toMatchObject({ attempted: 1, inserted: 0, conflicts: 1 });
+    expect(restarted.recordingMetrics()).toMatchObject({ coveredMarkets: 1, qualifiedMarkets: 1 });
     expect(store.rows.size).toBe(1);
     expect([...store.rows.values()][0].yes_probability).toBe(0.62);
   });
@@ -201,7 +217,7 @@ describe("market history recorder", () => {
     ]) {
       const store = new MemoryStore();
       const recorder = new MarketHistoryRecorder(store, async () => [activeMarket(overrides)], { now: () => NOW, retry: noRetry });
-      await expect(recorder.record()).resolves.toEqual({ inserted: 0, cleaned: true, publishedAt: "2026-09-30T12:02:00.000Z" });
+      await expect(recorder.record()).resolves.toEqual({ attempted: 0, conflicts: 0, inserted: 0, cleaned: true, publishedAt: "2026-09-30T12:02:00.000Z" });
       expect(store.snapshots[0].rows).toEqual([expect.objectContaining({ quality_status: "unavailable", yes_probability: null })]);
     }
 
@@ -217,7 +233,7 @@ describe("market history recorder", () => {
   });
 
   it("routes all Supabase mutations through holder-fenced RPCs", async () => {
-    const rpc = vi.fn(async () => ({ error: null }));
+    const rpc = vi.fn(async () => ({ data: 1, error: null }));
     const store = createSupabaseMarketHistoryStore({ rpc } as never, "holder-a");
     const rows: MarketHistoryRow[] = [{
       market_id: "101",

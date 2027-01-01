@@ -200,7 +200,7 @@ export class WorkerRuntime {
         this.updateStreamCoins();
       }
       if (result.publishedAt) this.options.health.recordDurableSnapshotPublication(result.publishedAt);
-      console.info("market_history_recorded", result);
+      console.info(JSON.stringify({ event: "market_history_recorded", ...result }));
       if (this.acceptingWork && result.inserted > 0 && this.options.radar) {
         // Track for shutdown, but do not hold up WebSocket/polling startup.
         const radar = this.options.radar;

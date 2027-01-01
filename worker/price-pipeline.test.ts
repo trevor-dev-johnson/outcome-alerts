@@ -144,10 +144,12 @@ describe("qualified market pipeline", () => {
     let published: CurrentMarketSnapshotRow[] = [];
     const recorder = new MarketHistoryRecorder({
       async insertBucket(rows) {
+        const before = history.size;
         for (const row of rows) {
           const key = `${row.market_id}:${row.bucket_at}`;
           if (!history.has(key)) history.set(key, row);
         }
+        return history.size - before;
       },
       async publishCurrentSnapshot(_time, rows) { published = rows; },
       async deleteBefore() {},

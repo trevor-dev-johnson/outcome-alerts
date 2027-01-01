@@ -6,6 +6,7 @@ const websocketState = vi.hoisted(() => ({
   instances: [] as Array<{
     emit: (event: string, ...args: unknown[]) => void;
     sent: string[];
+    timestamps: number[];
   }>,
 }));
 
@@ -13,6 +14,7 @@ vi.mock("ws", () => {
   class FakeWebSocket {
     static readonly OPEN = 1;
     readonly sent: string[] = [];
+    readonly timestamps: number[] = [];
     readonly listeners = new Map<string, Listener[]>();
     readyState = FakeWebSocket.OPEN;
 
@@ -31,6 +33,7 @@ vi.mock("ws", () => {
 
     send(message: string) {
       this.sent.push(message);
+      this.timestamps.push(Date.now());
     }
 
     close() {
@@ -48,6 +51,9 @@ vi.mock("ws", () => {
 
 import { HYPERLIQUID_BOOTSTRAP_PAIRS_PER_SECOND, HYPERLIQUID_HEARTBEAT_INTERVAL_MS, HYPERLIQUID_HEARTBEAT_TIMEOUT_MS, HYPERLIQUID_MAX_SUBSCRIPTIONS, HyperliquidStream } from "./hyperliquid";
 import { QualifiedMarketPipeline } from "./price-pipeline";
+import { AlertEvaluator } from "./alerts";
+import { didCrossThreshold } from "@/lib/alerts/evaluate";
+import { WorkerHealthReporter } from "./health";
 import { MarketHistoryRecorder } from "./history";
 
 describe("Hyperliquid alert price stream", () => {
@@ -94,7 +100,7 @@ describe("Hyperliquid alert price stream", () => {
 
     const socket = websocketState.instances[0];
     socket.emit("open");
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(2);
 
     vi.advanceTimersByTime(HYPERLIQUID_HEARTBEAT_INTERVAL_MS - 1);
     expect(socket.sent).not.toContain(JSON.stringify({ method: "ping" }));
@@ -171,7 +177,7 @@ describe("Hyperliquid alert price stream", () => {
 
     const secondSocket = websocketState.instances[1];
     secondSocket.emit("open");
-    expect(vi.getTimerCount()).toBe(1);
+    expect(vi.getTimerCount()).toBe(2);
     expect(secondSocket.sent).toEqual([
       JSON.stringify({ method: "subscribe", subscription: { type: "l2Book", coin: "#1010" } }),
       JSON.stringify({ method: "subscribe", subscription: { type: "l2Book", coin: "#1011" } }),
@@ -239,7 +245,7 @@ describe("Hyperliquid alert price stream", () => {
 
     const publishCurrentSnapshot = vi.fn(async () => {});
     const recorder = new MarketHistoryRecorder({
-      publishCurrentSnapshot, insertBucket: async () => {}, deleteBefore: async () => {},
+      publishCurrentSnapshot, insertBucket: async rows => rows.length, deleteBefore: async () => {},
     }, async () => pipeline.snapshotMarkets(), { now: () => now });
     await recorder.record();
     expect(publishCurrentSnapshot).toHaveBeenLastCalledWith(expect.any(String), [
@@ -506,5 +512,321 @@ describe("Hyperliquid alert price stream", () => {
     expect(socket.sent.map((value) => JSON.parse(value)).filter((value) => value.method === "post"))
       .toHaveLength(4);
     stream.stop();
+  });
+
+  it("publishes unavailable during a stalled reconnect and starts fresh history and alert continuity", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const pipeline = new QualifiedMarketPipeline(async () => [{
+      id: "101", identityKey: `hip4:101:${"a".repeat(64)}`,
+      name: "Test", yesCoin: "#1010", noCoin: "#1011", yesPrice: null, noPrice: null,
+    }]);
+    vi.setSystemTime(new Date("2026-12-31T06:39:40Z"));
+    const publishCurrentSnapshot = vi.fn();
+    const history = new MarketHistoryRecorder({
+      insertBucket: async rows => rows.length, publishCurrentSnapshot, deleteBefore: vi.fn(),
+    }, async () => pipeline.snapshotMarkets());
+    const health = new WorkerHealthReporter("a".repeat(40), "suspended", "compatible");
+    const updates: ReturnType<typeof pipeline.updateQuote>[] = [];
+    const stream = new HyperliquidStream("wss://example.test", quote => {
+      updates.push(pipeline.updateQuote(quote));
+    }, undefined, coverage => {
+      pipeline.setMonitoredCoins(coverage.acknowledgedCoins);
+      health.recordSubscriptionCoverage(coverage);
+    });
+    health.observeCoverage(() => ({ recovery: stream.recoveryMetrics(), history: history.recordingMetrics() }));
+    stream.setCoins(await pipeline.refreshCatalog());
+    stream.setCoinPairs(pipeline.coinPairs());
+    stream.start();
+    health.start();
+    const book = (index: number, bid: string, ask: string, coin = "#1010") =>
+      websocketState.instances[index].emit("message", JSON.stringify({
+        channel: "l2Book", data: { coin, time: Date.now(),
+          levels: [[{ px: bid, sz: "1" }], [{ px: ask, sz: "1" }]] },
+      }));
+    websocketState.instances[0].emit("open");
+    book(0, "0.39", "0.41");
+    book(0, "0.59", "0.61", "#1011");
+    expect((await history.record()).inserted).toBe(1);
+    websocketState.instances[0].emit("close", 1006);
+    vi.advanceTimersByTime(1000);
+    const socket = websocketState.instances[1];
+    socket.emit("open");
+    vi.advanceTimersByTime(50_000);
+    socket.emit("message", '{"channel":"pong"}');
+    vi.advanceTimersByTime(9000);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining("hyperliquid_coverage_degraded"));
+    expect((await history.record()).attempted).toBe(0);
+    expect(publishCurrentSnapshot).toHaveBeenLastCalledWith(expect.any(String), [
+      expect.objectContaining({ quality_status: "unavailable", yes_probability: null, no_probability: null }),
+    ]);
+    expect(health.snapshot().history?.qualifiedMarkets).toBe(0);
+    vi.advanceTimersByTime(41_000);
+    socket.emit("message", '{"channel":"pong"}');
+    vi.advanceTimersByTime(7000);
+    const restored = websocketState.instances[2];
+    restored.emit("open");
+    ack(restored, "#1010");
+    ack(restored, "#1011");
+    expect((await history.record()).attempted).toBe(0);
+    book(2, "0.60", "0.62");
+    expect(updates.at(-1)).toMatchObject({ continuous: false, alertContinuityBreak: "new-qualified-segment" });
+    book(2, "0.38", "0.40", "#1011");
+    expect((await history.record()).attempted).toBe(1);
+    expect(health.snapshot()).toMatchObject({
+      recovery: { coveragePercent: 100, degradedMs: 0, recoveryReconnects: 1 },
+      history: { coveredMarkets: 1, qualifiedMarkets: 1 },
+    });
+    health.stop();
+    stream.stop();
+  });
+
+  const ack = (socket: typeof websocketState.instances[number], coin: string, status = "ok") =>
+    socket.emit("message", JSON.stringify({
+      channel: "subscriptionResponse", data: { status, subscription: { type: "l2Book", coin } },
+    }));
+  const subscriptions = (socket: typeof websocketState.instances[number]) =>
+    socket.sent.map(raw => JSON.parse(raw)).filter(frame => frame.method === "subscribe")
+      .map(frame => frame.subscription.coin as string);
+
+  it("recovers 296/704 with pongs, delayed capacity and a rolling budget shared with the lost socket", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const coins = Array.from({ length: 704 }, (_, i) => "#" + i);
+    const stream = new HyperliquidStream("wss://example.test", vi.fn());
+    stream.setCoins(coins);
+    stream.start();
+    const first = websocketState.instances[0];
+    first.emit("open");
+    for (const coin of coins) ack(first, coin);
+    first.emit("close", 1006);
+    vi.advanceTimersByTime(1000);
+    const replacement = websocketState.instances[1];
+    replacement.emit("open");
+    const start = Date.now();
+    const accepted = new Set<string>();
+    let cursor = 0;
+    const respond = () => {
+      const frames = subscriptions(replacement);
+      const capacity = Date.now() - start < 40_000 ? 296 : 704;
+      for (const coin of frames.slice(cursor)) {
+        expect(accepted.has(coin)).toBe(false);
+        if (accepted.size < capacity) {
+          accepted.add(coin);
+          ack(replacement, coin);
+        }
+      }
+      cursor = frames.length;
+    };
+    respond();
+    expect(stream.coverage()).toMatchObject({ acknowledged: 296, pending: 408 });
+    vi.advanceTimersByTime(15_000);
+    respond();
+    expect(stream.recoveryMetrics()).toMatchObject({ retryMessages: 392, oldestPendingMs: 15_000 });
+    vi.advanceTimersByTime(35_000);
+    replacement.emit("message", '{"channel":"pong"}');
+    respond();
+    expect(first.sent.length + replacement.sent.length).toBe(1801);
+    stream.setCoins(coins); // Routine synchronization must not consume the heartbeat reserve.
+    expect(stream.coverage().pending).toBe(408);
+    vi.advanceTimersByTime(9_000);
+    respond();
+    expect(Date.now() - start).toBe(59_000);
+    expect(stream.coverage()).toMatchObject({ acknowledged: 704, pending: 0 });
+    expect(stream.recoveryMetrics()).toMatchObject({ retryMessages: 800, recoveryReconnects: 0,
+      lastRecoveredAt: new Date().toISOString() });
+    expect(websocketState.instances).toHaveLength(2);
+    stream.stop();
+  });
+
+  it("escalates despite successful pongs, ignores stale callbacks and backs off across partial opens", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const status = vi.fn();
+    const stream = new HyperliquidStream("wss://example.test", vi.fn(), status);
+    stream.setCoins(["a", "b", "c"]);
+    stream.start();
+    for (let i = 0; i < 3; i++) {
+      const socket = websocketState.instances[i];
+      socket.emit("open");
+      ack(socket, "a");
+      for (let tick = 0; tick < 2; tick++) {
+        vi.advanceTimersByTime(50_000);
+        socket.emit("message", '{"channel":"pong"}');
+      }
+      expect(subscriptions(socket)).toEqual(["a", "b", "c", "b", "c", "b", "c"]);
+      vi.advanceTimersByTime(5000);
+      expect(stream.coverage().disconnected).toBe(3);
+      vi.advanceTimersByTime(1000 * 2 ** i - 1);
+      expect(websocketState.instances).toHaveLength(i + 1);
+      vi.advanceTimersByTime(1);
+      socket.emit("error", new Error("private"));
+      socket.emit("open");
+      ack(socket, "b");
+      socket.emit("close", 1006);
+      expect(status).toHaveBeenLastCalledWith("connecting");
+      expect(stream.coverage().acknowledged).toBe(0);
+    }
+    const healthy = websocketState.instances[3];
+    healthy.emit("open");
+    ack(healthy, "a");
+    ack(healthy, "b");
+    ack(healthy, "c");
+    for (let i = 0; i < 6; i++) {
+      vi.advanceTimersByTime(50_000);
+      healthy.emit("message", '{"channel":"pong"}');
+    }
+    expect(subscriptions(healthy)).toEqual(["a", "b", "c"]);
+    expect(stream.recoveryMetrics().recoveryReconnects).toBe(3);
+    healthy.emit("close", 1006);
+    vi.advanceTimersByTime(1000);
+    expect(websocketState.instances).toHaveLength(5);
+    stream.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["silent", "rejected"])("keeps 999 books and alert crossings live for six hours with one %s book", async mode => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const pipeline = new QualifiedMarketPipeline(async () => [{
+      id: "101", identityKey: `hip4:101:${"a".repeat(64)}`,
+      name: "Healthy", yesCoin: "#1010", noCoin: "#1011", yesPrice: null, noPrice: null,
+    }]);
+    await pipeline.refreshCatalog();
+    let previousPrice: number | null = null;
+    let crossings = 0, observations = 0, breaks = 0;
+    const stream = new HyperliquidStream("wss://example.test", quote => {
+      const update = pipeline.updateQuote(quote);
+      if (!update) return;
+      observations++;
+      if (!update.continuous) { previousPrice = null; breaks++; }
+      const currentPrice = update.price.yesProbability;
+      if (didCrossThreshold({ previousPrice, currentPrice, threshold: 0.5, operator: "above" })) crossings++;
+      previousPrice = currentPrice;
+    }, undefined, coverage => pipeline.setMonitoredCoins(coverage.acknowledgedCoins));
+    const healthy = ["#1010", "#1011", ...Array.from({ length: 997 }, (_, i) => String(i))];
+    stream.setCoinPairs([["#1010", "#1011"], ["0", "bad"]]);
+    stream.setCoins([...healthy, "bad"], new Set(["#1010", "bad"]));
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    for (const coin of healthy) ack(socket, coin);
+    let cursor = 0;
+    for (let i = 0; i < 432; i++) {
+      for (const raw of socket.sent.slice(cursor)) {
+        if (mode === "rejected" && JSON.parse(raw).subscription?.coin === "bad") ack(socket, "bad", "error");
+      }
+      cursor = socket.sent.length;
+      vi.advanceTimersByTime(50_000);
+      socket.emit("message", '{"channel":"pong"}');
+      socket.emit("message", JSON.stringify({ channel: "l2Book", data: {
+        coin: "#1010", time: Date.now(),
+        levels: [[{ px: i % 2 ? "0.59" : "0.39", sz: "1" }], [{ px: i % 2 ? "0.61" : "0.41", sz: "1" }]],
+      } }));
+      expect(stream.coverage().acknowledged).toBe(999);
+    }
+    expect({ observations, crossings, breaks }).toEqual({ observations: 432, crossings: 216, breaks: 1 });
+    expect(stream.recoveryMetrics()).toMatchObject({
+      isolatedSubscriptions: 1, coveragePercent: 99.9, recoveryReconnects: 0,
+      fullyMonitoredAlertMarkets: 1, partiallyMonitoredAlertMarkets: 1, lastRecoveredAt: null,
+    });
+    const retries = subscriptions(socket).slice(1000);
+    expect(new Set(retries)).toEqual(new Set(["bad"]));
+    expect(retries.length).toBeGreaterThan(70);
+    expect(retries.length).toBeLessThan(80);
+    expect(websocketState.instances).toHaveLength(1);
+    ack(socket, "bad");
+    expect(stream.recoveryMetrics()).toMatchObject({ isolatedSubscriptions: 0, coveragePercent: 100 });
+    stream.stop();
+  });
+
+  it("reserves rolling headroom for alert activation, catalog churn and abnormal reconnects", async () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const stream = new HyperliquidStream("wss://example.test", vi.fn());
+    const coins = Array.from({ length: 704 }, (_, i) => String(i));
+    stream.setCoins(coins);
+    stream.start();
+    const first = websocketState.instances[0];
+    first.emit("open");
+    first.emit("close", 1006);
+    vi.advanceTimersByTime(1000);
+    const second = websocketState.instances[1];
+    second.emit("open");
+    for (const coin of coins.slice(0, 296)) ack(second, coin);
+    vi.advanceTimersByTime(15_000);
+    expect(first.sent.length + second.sent.length).toBe(1800);
+    const pairs = Array.from({ length: 40 }, (_, i) => [String(2*i), String(2*i+1)] as const);
+    const alerts = pairs.map(([yes_coin, no_coin], i) => ({
+      id: String(i), market_id: String(i), market_identity_key: `hip4:${i}:${"a".repeat(64)}`,
+      arm_generation: 1, outcome: "YES", yes_coin, no_coin, created_at: new Date().toISOString(),
+      last_observed_price: null, status: "active",
+    }));
+    const db = { from: () => ({ select: () => ({
+      eq: async () => ({ data: alerts }), in: async () => ({ data: [] }),
+    }) }) };
+    const evaluator = new AlertEvaluator(db as never, {} as never, {
+      delivery: { mode: "active" }, requireFreshBaseline: true,
+    });
+    const arms: string[] = [];
+    const watched = await evaluator.refresh(arm => arms.push(arm.yes_coin!), "realtime");
+    expect(arms).toHaveLength(40);
+    stream.setCoinPairs(pairs);
+    stream.setCoins(coins, watched);
+    for (const coin of arms) stream.primeAlertBaseline(coin);
+    vi.advanceTimersByTime(1000);
+    expect(second.sent.filter(raw => JSON.parse(raw).method === "post")).toHaveLength(8);
+    vi.advanceTimersByTime(9000);
+    const posts = second.sent.map(raw => JSON.parse(raw)).filter(frame => frame.method === "post");
+    expect(posts.map(post => post.request.payload.coin)).toEqual(pairs.flat());
+    const changed = [...coins.slice(0, 664), ...coins.slice(664).map(c => "new-" + c)];
+    stream.setCoins(changed, watched);
+    expect(first.sent.length + second.sent.length).toBe(1960);
+    vi.advanceTimersByTime(25_000);
+    expect(second.sent.at(-1)).toBe('{"method":"ping"}');
+    second.emit("message", '{"channel":"pong"}');
+    second.emit("close", 1006);
+    vi.advanceTimersByTime(8999);
+    expect(websocketState.instances).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    const third = websocketState.instances[2];
+    third.emit("open");
+    expect(new Set(subscriptions(third))).toEqual(new Set(changed));
+    const times = websocketState.instances.flatMap(socket => socket.timestamps);
+    let left = 0, peak = 0;
+    for (const [right, time] of times.entries()) {
+      while (times[left] <= time - 60_000) left++;
+      peak = Math.max(peak, right - left + 1);
+    }
+    expect(peak).toBe(1961);
+    stream.stop();
+  });
+
+  it("prioritizes both newly watched outcomes, redacts errors and retires removed or delayed retries", () => {
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    const stream = new HyperliquidStream("wss://example.test", vi.fn());
+    stream.setCoinPairs([["y", "n"], ["a", "b"]]);
+    stream.setCoins(["removed", "a", "b", "y", "n"]);
+    stream.start();
+    const socket = websocketState.instances[0];
+    socket.emit("open");
+    socket.emit("message", '{"channel":"error","data":"secret upstream payload"}');
+    socket.emit("message", JSON.stringify({ channel: "error", data: {
+      subscription: { type: "l2Book", coin: "n" }, error: "secret" },
+    }));
+    ack(socket, "y", "error");
+    expect(stream.coverage().rejected).toBe(2);
+    expect(stream.recoveryMetrics().upstreamErrors).toBe(3);
+    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain("secret");
+    vi.advanceTimersByTime(10_000);
+    stream.setCoins(["a", "b", "y", "n", "new"], new Set(["n"]));
+    ack(socket, "removed");
+    ack(socket, "a");
+    vi.advanceTimersByTime(5_000);
+    expect(subscriptions(socket).slice(5)).toEqual(["new", "y", "n", "b"]);
+    ack(socket, "y");
+    expect(stream.recoveryMetrics()).toMatchObject({ activeAlertMarkets: 1, partiallyMonitoredAlertMarkets: 1 });
+    ack(socket, "n");
+    ack(socket, "n", "error");
+    expect(stream.recoveryMetrics().fullyMonitoredAlertMarkets).toBe(1);
+    stream.stop();
+    vi.advanceTimersByTime(300_000);
+    expect(websocketState.instances).toHaveLength(1);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
