@@ -6,10 +6,15 @@ const mocks = vi.hoisted(() => ({
   expireSupabaseSessionCookies: vi.fn(),
   expireSupabasePkceVerifierCookies: vi.fn(),
   cookies: vi.fn(),
+  observeAuthCallback: vi.fn(),
   cookieStore: { getAll: vi.fn(), set: vi.fn() },
 }));
 
 vi.mock("next/headers", () => ({ cookies: mocks.cookies }));
+vi.mock("@/lib/analytics/server", () => ({
+  observeAuthCallback: mocks.observeAuthCallback,
+  visitorCookie: "__Host-oddsup-analytics",
+}));
 vi.mock("@/lib/supabase/server", () => ({ createClient: mocks.createClient }));
 vi.mock("@/lib/supabase/auth-state", () => ({
   expireSupabaseSessionCookies: mocks.expireSupabaseSessionCookies,
@@ -46,6 +51,22 @@ describe("auth callback recovery", () => {
     expect(response.headers.get("location")).toBe("https://oddsup.xyz/alerts");
     expect(mocks.createClient).toHaveBeenCalledWith({ skipAuthInitialization: true, pkceExchangeOnly: true });
     expect(mocks.expireSupabaseSessionCookies).not.toHaveBeenCalled();
+  });
+
+  it("passes only the verified exchange user and browser cookie to analytics", async () => {
+    const user = { id: "account-from-supabase" };
+    exchangeCodeForSession.mockResolvedValue({ data: { user }, error: null });
+    await GET(new NextRequest("https://oddsup.xyz/auth/callback?code=valid&user_id=forged", {
+      headers: { cookie: "__Host-oddsup-analytics=browser-cookie" },
+    }));
+    expect(mocks.observeAuthCallback).toHaveBeenCalledOnce();
+    expect(mocks.observeAuthCallback).toHaveBeenCalledWith("https://oddsup.xyz", "browser-cookie", user);
+  });
+
+  it("does not measure a failed exchange as completed", async () => {
+    exchangeCodeForSession.mockResolvedValue({ error: { name: "AuthApiError", code: "otp_expired" } });
+    await GET(new NextRequest("https://oddsup.xyz/auth/callback?code=expired"));
+    expect(mocks.observeAuthCallback).not.toHaveBeenCalled();
   });
 
   it.each([

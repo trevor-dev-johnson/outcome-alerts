@@ -1,5 +1,6 @@
 import { BellRing, KeyRound, Send, Unplug, LogOut, ShieldCheck } from "lucide-react";
 import { getProfile, getViewer } from "@/lib/auth";
+import { AnalyticsView } from "@/components/analytics-view";
 import { connectTelegram, disconnectTelegram, signOut } from "./actions";
 
 export const dynamic = "force-dynamic"; export const metadata = { title:"Settings" };
@@ -14,6 +15,7 @@ type SettingsContentProps = {
 
 export function SettingsContent({ connected, email, preview, telegramConfigured, telegramUsername, params = {} }: SettingsContentProps) {
   return <main className="app-main"><div className="shell"><header className="lab-page-heading settings-lab-heading"><div><h1>Settings</h1></div></header>
+    <AnalyticsView event="account_page_viewed" />
     {params.error && <div className="notice danger" role="alert">{params.error === "telegram-disconnect" ? "Could not disconnect Telegram. Please try again." : "Could not connect Telegram. Try again."}</div>}
     {params.connect === "telegram" && !connected && telegramConfigured && <div className="notice signal" role="status">Alert saved. Connect Telegram for future alerts.</div>}
     {params.connect === "telegram" && !connected && !telegramConfigured && <div className="notice danger" role="alert">Alert saved. Telegram is unavailable right now.</div>}

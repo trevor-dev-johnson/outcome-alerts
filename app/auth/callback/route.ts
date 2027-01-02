@@ -8,6 +8,7 @@ import {
   safeAuthError,
 } from "@/lib/supabase/auth-state";
 import { createClient } from "@/lib/supabase/server";
+import { observeAuthCallback, visitorCookie } from "@/lib/analytics/server";
 
 export async function GET(request: NextRequest) {
   const url = new URL(request.url);
@@ -17,11 +18,14 @@ export async function GET(request: NextRequest) {
   const supabase = await createClient({ skipAuthInitialization: true, pkceExchangeOnly: true });
   const cookieStore = await cookies();
   if (code) {
-    const { error } = await supabase.auth.exchangeCodeForSession(
+    const { data, error } = await supabase.auth.exchangeCodeForSession(
       code,
       flowId ? { flowId } : undefined,
     );
-    if (!error) return NextResponse.redirect(new URL(next, url.origin));
+    if (!error) {
+      observeAuthCallback(url.origin, request.cookies.get(visitorCookie)?.value, data?.user);
+      return NextResponse.redirect(new URL(next, url.origin));
+    }
     console.warn("Supabase auth callback failed", safeAuthError(error));
   }
 

@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { AnalyticsView } from "@/components/analytics-view";
 import { MoversRefresh } from "@/components/movers-refresh";
 import { MoversResults, type MoverDirectionFilter } from "@/components/movers-results";
 import type { MoverMinimum } from "@/components/movers-filter-dialog";
@@ -77,6 +78,7 @@ export default async function MoversPage({
   };
 
   return <ProductShell authenticated={Boolean(viewer)} current="movers" marketDataStatus={marketDataStatus}>
+    <AnalyticsView event="movers_viewed" />
     <main className="app-main movers-main" id="main">
       <div className="movers-shell">
         <MoversResults

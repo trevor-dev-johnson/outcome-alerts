@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { cache } from "react";
 import Link from "next/link";
+import { AnalyticsView } from "@/components/analytics-view";
 import { ArrowDownRight, ArrowLeft, ArrowRight, ArrowUpRight, BellRing, Info } from "lucide-react";
 import { notFound } from "next/navigation";
 import { AlertForm } from "@/components/alert-form";
@@ -102,6 +103,7 @@ export default async function MarketDetailPage({ params }: { params: Promise<{ i
     current="markets"
     marketDataStatus={{ source: snapshot.source, fetchedAt: snapshot.fetchedAt }}
   >
+    <AnalyticsView key={market.id} event="market_detail_viewed" />
     <main className="app-main detail-main" id="main"><div className="detail-shell">
       <Link href="/markets" className="detail-back"><ArrowLeft size={15} /> Back to markets</Link>
       <header className="lab-detail-title">

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cache, Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { AnalyticsView } from "@/components/analytics-view";
 import { ArrowDown, ArrowRight, ArrowUp, BellRing, Check, Search, Send, SlidersHorizontal, TrendingUp } from "lucide-react";
 import { PublicNav } from "@/components/public-nav";
 import { getViewer } from "@/lib/auth";
@@ -94,6 +95,7 @@ export default async function Home() {
   const viewer = await getViewer();
   const alertHref = viewer ? "/markets" : "/login?next=%2Fmarkets";
   return <>
+    <AnalyticsView event="landing_viewed" />
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(homeJsonLd).replace(/</g, "\\u003c") }} />
     <PublicNav authenticated={Boolean(viewer)} />
     <main className={styles.landing} id="main">

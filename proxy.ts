@@ -54,7 +54,9 @@ export async function proxy(request: NextRequest) {
   );
   if (canonical) return NextResponse.redirect(canonical, 308);
 
-  const response = hasSupabaseEnv()
+  const analyticsPath = request.nextUrl.pathname === "/api/product-analytics"
+    || request.nextUrl.pathname === "/api/product-analytics/preference";
+  const response = hasSupabaseEnv() && !analyticsPath
     ? await updateSession(request)
     : NextResponse.next({ request });
   if (stagingVerification) {

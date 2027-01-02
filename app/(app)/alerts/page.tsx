@@ -1,6 +1,7 @@
 import { AlertsDashboard, type AlertFilter } from "@/components/alerts-dashboard";
 import type { AlertMarketContext } from "@/components/alert-list";
 import { getAlerts, getProfile } from "@/lib/auth";
+import { AnalyticsView } from "@/components/analytics-view";
 import { getMarketsWithFallback } from "@/lib/hyperliquid/client";
 import { formatVenueLabel } from "@/lib/market-discovery";
 
@@ -42,6 +43,7 @@ export default async function AlertsPage({ searchParams }: { searchParams: Promi
   }));
 
   return <main className="app-main alerts-main" id="main"><div className="alerts-shell">
+    <AnalyticsView event="account_page_viewed" />
     <AlertsDashboard
       alerts={alerts}
       connected={Boolean(profile?.telegram_chat_id)}

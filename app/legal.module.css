@@ -14,4 +14,6 @@
 .copy li { position: relative; padding: 14px 0 14px 18px; border-bottom: 1px solid var(--line); }
 .copy li::before { position: absolute; top: 24px; left: 0; width: 5px; height: 5px; border-radius: 50%; background: var(--signal-dim); content: ""; }
 .copy a { color: var(--text); text-decoration: underline; text-decoration-color: var(--signal-dim); text-underline-offset: 4px; }
+.preferenceActions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.preferenceActions button { min-height: 44px; }
 @media (max-width: 680px) { .main { width: min(100% - 24px, 900px); padding-top: 56px; } .section { grid-template-columns: minmax(0, 1fr); gap: 24px; } }

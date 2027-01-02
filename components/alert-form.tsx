@@ -6,6 +6,7 @@ import { BellRing, Send, X } from "lucide-react";
 import { createAlert, type AlertFormState } from "@/app/(app)/markets/actions";
 import { formatProbability } from "@/lib/format";
 import type { Market } from "@/lib/types";
+import { track } from "@/lib/analytics/browser";
 
 export type AlertConfiguration = {
   outcome: "YES" | "NO";
@@ -61,7 +62,7 @@ export function AlertForm({ market, telegramConnected }: { market: Market; teleg
   return <aside className="form-panel alert-form-panel" id="alert-configuration" aria-labelledby="alert-configuration-title">
     <div className="alert-panel-title"><BellRing size={18} aria-hidden="true" /><h2 id="alert-configuration-title">Create an alert</h2></div>
     <p className="alert-panel-copy">Get a Telegram alert the next time the price crosses your target.</p>
-    <form action={action} aria-busy={pending}>
+    <form action={action} aria-busy={pending} onSubmit={() => track("alert_creation_started")}>
       <input type="hidden" name="marketId" value={market.id} />
       <fieldset className="field alert-fieldset"><legend className="field-label">Outcome</legend><div className="alert-outcome-options">
         {(["YES","NO"] as const).map((value) => {

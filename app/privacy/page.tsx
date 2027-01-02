@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { PublicNav } from "@/components/public-nav";
+import { AnalyticsPreference } from "@/components/analytics-preference";
 import { SITE_URL } from "@/lib/site";
 import styles from "../legal.module.css";
 
@@ -19,8 +20,8 @@ export default function PrivacyPage() {
       <header className={styles.header}>
         <p className="eyebrow">Privacy</p>
         <h1>Privacy, in plain language.</h1>
-        <p className={styles.lede}>oddsUp uses the information needed to sign you in, save your monitoring choices, connect Telegram, and deliver alerts. It does not include advertising or behavioral-analytics code.</p>
-        <p className={styles.updated}>Effective November 5, 2026</p>
+        <p className={styles.lede}>oddsUp uses information to sign you in, save your monitoring choices, connect Telegram, deliver alerts, and understand how people use the product.</p>
+        <p className={styles.updated}>Updated January 1, 2027</p>
       </header>
 
       <section className={styles.section}><h2>Information oddsUp handles</h2><div className={styles.copy}>
@@ -31,12 +32,13 @@ export default function PrivacyPage() {
           <li><strong>Radar data.</strong> The database can store Radar follows and delivery events. Radar is currently marked Coming Soon and public Radar configuration is disabled.</li>
           <li><strong>Market data.</strong> Public HIP-4 metadata, prices, and sampled probability history come from Hyperliquid. This market history is not linked to a user account.</li>
           <li><strong>Operational data.</strong> Hosting and worker logs may contain request metadata, timestamps, and errors needed to operate and troubleshoot the service.</li>
+          <li><strong>Product analytics.</strong> If you allow browser analytics, oddsUp uses first-party cookies to remember your choice and identify this browser with a random ID. This measures visits, signup and sign-in, alert setup, and share-button use. Events can include a timestamp, page or action category, broad referral category, approved campaign labels, and an internal account ID. oddsUp also uses account, alert, and Telegram connection records for product statistics independently of your browser choice. Analytics excludes raw IP addresses, full URLs, emails, Telegram identifiers, wallet addresses, and authentication tokens.</li>
         </ul>
       </div></section>
 
       <section className={styles.section}><h2>How it is used</h2><div className={styles.copy}>
         <p>oddsUp processes this information to authenticate users, display saved alerts, evaluate probability crossings, connect or disconnect Telegram, deliver requested notifications, prevent duplicate delivery, enforce rate limits, and investigate service failures.</p>
-        <p>oddsUp does not use advertising SDKs, cross-site tracking pixels, or product-analytics SDKs. Infrastructure providers may still process ordinary request and security logs under their own terms.</p>
+        <p>oddsUp uses first-party analytics to understand how visitors find the site, create their first alert, and return. It does not use advertising trackers, fingerprinting, cross-site tracking pixels, or third-party analytics SDKs. Infrastructure providers may still process ordinary request and security logs under their own terms.</p>
       </div></section>
 
       <section className={styles.section}><h2>Service providers</h2><div className={styles.copy}>
@@ -53,11 +55,13 @@ export default function PrivacyPage() {
       <section className={styles.section}><h2>Retention and control</h2><div className={styles.copy}>
         <p>Account, profile, alert, and subscription records remain until they are removed or the associated account is deleted. You can delete individual alerts, and disconnecting Telegram clears its identity fields from your profile.</p>
         <p>Telegram connection links expire after ten minutes. Public market-probability samples are configured for roughly 48 hours. If Radar delivery launches, its delivery events are configured for a 30-day cleanup window. Infrastructure providers may retain operational logs under their own policies and settings.</p>
+        <p>The browser analytics cookies expire after 30 days. A daily cleanup removes analytics events older than 90 days. Deleting your account removes events linked directly to that account. Anonymous browser events expire on the normal schedule unless they can be identified for an earlier deletion request.</p>
         <p>There is no in-product account-deletion button. Account or data deletion requires an operator request; deleting the authentication account is designed to remove its related profile, alerts, delivery claims, and Radar records.</p>
       </div></section>
 
       <section className={styles.section}><h2>Your choices and contact</h2><div className={styles.copy}>
-        <p>You may delete alerts from Alerts, disconnect Telegram from Settings, and sign out to clear the local oddsUp session.</p>
+        <p>You may delete alerts from Alerts, disconnect Telegram from Settings, and sign out to clear the local oddsUp session. Browser analytics is optional and starts only if you allow it. Turning it off removes the browser analytics cookies and stops new browser measurement. It does not delete previously collected events.</p>
+        <AnalyticsPreference controlsClassName={styles.preferenceActions} />
         <p>For privacy questions or an account/data deletion request, contact <a href="https://x.com/whizzkee" target="_blank" rel="noopener noreferrer">@whizzkee on X</a>. Do not include passwords, magic links, or other credentials in your message.</p>
       </div></section>
 

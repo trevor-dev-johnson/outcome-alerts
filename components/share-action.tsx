@@ -5,6 +5,8 @@ import { ChevronDown, Copy, Download, Share2, X } from "lucide-react";
 import { publicMarketLink, socialShareLinks, suggestedPost, type ShareCard } from "@/lib/share-card";
 import { renderSharePng, type ShareFormat } from "@/lib/share-renderer";
 import type { MarketHistory } from "@/lib/market-history-data";
+import { track } from "@/lib/analytics/browser";
+import type { ShareMethod } from "@/lib/analytics/events";
 
 type FeedbackArea = "image" | "link" | "post";
 
@@ -64,11 +66,13 @@ export function ShareAction({ card, history, label = "Share" }: { card: ShareCar
   }
 
   async function runAction(
+    method: ShareMethod,
     area: FeedbackArea,
     action: () => Promise<void>,
     success: string,
     failure: string,
   ) {
+    track("share_action_selected", method);
     clearFeedback();
     const version = actionVersion.current;
     let message = success;
@@ -83,7 +87,7 @@ export function ShareAction({ card, history, label = "Share" }: { card: ShareCar
 
   function copyImage() {
     if (!active) return;
-    void runAction("image", () => {
+    void runAction("copy_image", "image", () => {
       if (typeof ClipboardItem !== "function" || !navigator.clipboard?.write ||
           ClipboardItem.supports?.("image/png") === false) {
         throw new Error("PNG clipboard write unavailable");
@@ -107,6 +111,7 @@ export function ShareAction({ card, history, label = "Share" }: { card: ShareCar
         setFailed(false);
         setRequest({ ...card });
         dialog.current?.showModal();
+        if (dialog.current?.open) track("share_dialog_opened");
         closeButton.current?.focus();
       }}>
       <Share2 size={16} aria-hidden="true" />
@@ -151,7 +156,7 @@ export function ShareAction({ card, history, label = "Share" }: { card: ShareCar
                 <Copy size={16} aria-hidden="true" /> Copy image
               </button>
               {active
-                ? <a className="btn btn-quiet" href={active.url} download={fileName}><Download size={16} aria-hidden="true" /> Download PNG</a>
+                ? <a className="btn btn-quiet" href={active.url} download={fileName} onClick={() => track("share_action_selected", "download_png")}><Download size={16} aria-hidden="true" /> Download PNG</a>
                 : <button type="button" className="btn btn-quiet" disabled><Download size={16} aria-hidden="true" /> Download PNG</button>}
             </div>
             <div className="share-feedback" role="status">{feedbackFor("image")}</div>
@@ -160,24 +165,27 @@ export function ShareAction({ card, history, label = "Share" }: { card: ShareCar
           <div>
             <div className="share-quiet-actions">
               {canShareFile && <button type="button" className="btn btn-quiet" onClick={() => void runAction(
-                "image", () => navigator.share({ files: [shareFile], text: post }), "", "Couldn’t share the image. Use Download PNG.",
+                "native_file", "image", () => navigator.share({ files: [shareFile], text: post }),
+                "", "Couldn’t share the image. Use Download PNG.",
               )}>Share file</button>}
               <button type="button" className="btn btn-quiet" onClick={() => void runAction(
-                "link", () => navigator.clipboard.writeText(publicMarketLink(request.marketId)), "Link copied", "Couldn’t copy the link.",
+                "copy_link", "link", () => navigator.clipboard.writeText(publicMarketLink(request.marketId)),
+                "Link copied", "Couldn’t copy the link.",
               )}>Copy link</button>
             </div>
             <div className="share-feedback" role="status">{feedbackFor("link")}</div>
           </div>
 
           {socialLinks && <div className="share-quiet-actions" aria-label="Share public market link" role="group">
-            <a className="btn btn-quiet" href={socialLinks.x} target="_blank" rel="noopener noreferrer">Share on X</a>
-            <a className="btn btn-quiet" href={socialLinks.telegram} target="_blank" rel="noopener noreferrer">Share on Telegram</a>
+            <a className="btn btn-quiet" href={socialLinks.x} target="_blank" rel="noopener noreferrer" onClick={() => track("share_action_selected", "x")}>Share on X</a>
+            <a className="btn btn-quiet" href={socialLinks.telegram} target="_blank" rel="noopener noreferrer" onClick={() => track("share_action_selected", "telegram")}>Share on Telegram</a>
           </div>}
           <details className="share-post">
             <summary>Suggested post <ChevronDown size={16} aria-hidden="true" /></summary>
             <textarea aria-label="Suggested post" readOnly value={post} rows={3} />
             <button type="button" className="btn btn-quiet" onClick={() => void runAction(
-              "post", () => navigator.clipboard.writeText(post), "Post copied", "Couldn’t copy the post. Select the text to copy it.",
+              "copy_post", "post", () => navigator.clipboard.writeText(post),
+              "Post copied", "Couldn’t copy the post. Select the text to copy it.",
             )}>Copy suggested post</button>
             <div className="share-feedback" role="status">{feedbackFor("post")}</div>
           </details>
